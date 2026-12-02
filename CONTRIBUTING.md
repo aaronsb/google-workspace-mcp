@@ -1,12 +1,26 @@
 # Contributing to Google Workspace MCP
 
-Thank you for your interest in contributing to the Google Workspace MCP project! This document provides guidelines and instructions for contributing.
+Contributions are welcome. You can write them by hand, with AI coding agents, or both. This page says what judges a change and what a contribution must show. [AGENTS.md](AGENTS.md) holds the working loop: where things are in the code, the commands that prove a change works, and the rules the code keeps. Read it before you start; coding agents read it too.
 
-## Development Setup
+## What judges a change
 
-1. Fork and clone the repository
+### The gates
 
-2. Install dependencies and build (needs Node 22.12 or newer; see [Node version](#node-version)):
+Every pull request runs the CI jobs in `.github/workflows/ci.yml`: the unit tests and the repository checks, the type check, the build, lint, a check that an orphaned server exits, and two jobs that run the built server on the oldest Node it supports and on one below it. A pull request merges only when they pass.
+
+`make check` runs the same checks on your machine, apart from the two Node floor jobs, in about 15 seconds. It needs no network and no Google account. [AGENTS.md](AGENTS.md#the-gate) lists what it runs and the narrower commands to use while you work.
+
+### A test seen failing first
+
+A contribution brings what judges it before its code. A fix starts with a test that the defect makes fail. A new capability starts with the test that would fail without it.
+
+Each new test or check is seen failing before it is trusted. Run it on the code before your change, or plant the defect it catches on a copy of the file, and then see it pass with your change. [AGENTS.md](AGENTS.md#proof-before-trust) gives the procedure.
+
+## Setting up
+
+1. Fork and clone the repository.
+
+2. Install dependencies and build. This needs Node 22.12 or newer:
    ```bash
    npm ci
    npm run build
@@ -24,112 +38,62 @@ Thank you for your interest in contributing to the Google Workspace MCP project!
    GOOGLE_CLIENT_SECRET=your_client_secret \
    node build/index.js
    ```
+   The server speaks MCP on stdin and stdout, so on its own it waits for a client. Point an MCP client at the same command, as the README's [Install](README.md#install) section shows, to use it.
 
-**Key Development Notes**:
-- OAuth credentials must be "Desktop app" type; no redirect URI needs to be registered
-- The callback server starts on `127.0.0.1`, on a random port, when you authenticate an account, and stops once the browser callback arrives
-
-## Development Workflow
-
-1. Create a new branch for your feature/fix:
+5. Run the gate:
    ```bash
-   git checkout -b feature/your-feature-name
-   # or
-   git checkout -b fix/your-fix-name
+   make check
    ```
 
-2. Make your changes following our coding standards
-3. Write/update tests as needed
-4. Build and test your changes:
-   ```bash
-   # Build
-   make build
+The OAuth client must be of type "Desktop app"; no redirect URI needs to be registered. When you authenticate an account, the server starts a callback server on `127.0.0.1`, on a random port, and stops it once the browser callback arrives.
 
-   # Run tests
-   make test
-   ```
-5. Commit your changes using conventional commit messages:
-   ```
-   feat: add new feature
-   fix: resolve specific issue
-   docs: update documentation
-   test: add/update tests
-   refactor: code improvements
-   ```
+The OAuth client is yours, so Google's terms for AI tools apply to you as its developer. See the README section [Google's terms for AI tools](README.md#googles-terms-for-ai-tools).
 
-## Coding Standards
+## The pull request
 
-- Use TypeScript for all new code
-- Follow existing code style and formatting
-- Maintain 100% test coverage for new code
-- Document all public APIs using JSDoc comments
-- Use meaningful variable and function names
-- Keep functions focused and modular
-- Add comments for complex logic
+- One change per pull request, on a branch of its own (`fix/...`, `feature/...`, `docs/...`).
+- Fill in the [pull request template](.github/pull_request_template.md).
+- The pull request carries its proofs: each gate's command and its result, and the runs that show each new test failing and then passing. A gate you could not run, such as `make test-integration` without a Google account, is reported as not run, with the reason.
+- It says what it changes on Google's side: OAuth scopes, mail sent, files shared or people invited, data the server keeps, and reads the user did not ask for. The template asks.
+- Update the docs that describe what you changed, in the same pull request.
+- Commits are conventional commits (`fix(gmail): ...`, `docs(readme): ...`). [AGENTS.md](AGENTS.md#writing) has the writing rules.
 
-## Testing Requirements
+The maintainer merges with a regular merge commit, so the branch's commits stay in the history. Keep each commit a step that makes sense on its own.
 
-- Write unit tests for all new functionality
-- Use [Vitest](https://vitest.dev) for testing (ADR-101 — we migrated off Jest).
-  Import test globals explicitly: `import { describe, it, expect, vi } from 'vitest'`
-- Register `vi.mock()` **in the test file itself**, never in a shared helper —
-  vitest hoists `vi.mock` per-file, so a mock registered elsewhere silently
-  depends on import order
-- Mock external dependencies
-- Test both success and error cases
-- Maintain existing test coverage
-- Run `make test` (mocked, no network) before submitting a PR.
-  `make test-integration` additionally hits live Google APIs and needs a
-  configured account; `make check` is the full gate
+### How the code was written
 
-### Node version
+State how the code was written: with AI agents, naming the model and the tool if you know them; by hand; or mixed, saying which parts. Nothing is rejected for how it was written. Every change runs the same gates and gets the same review.
 
-**Node >=22.12** — one number, for both running and developing the server (ADR-102).
+### The submitter answers for it
 
-There used to be two floors: a lower one for consumers and a higher one for the test
-toolchain. Conflating them shipped a startup crash to every Node 18 user once, so they
-are now the same number, and that number is checked three ways:
+Before you open the pull request, run the gates and read the whole diff yourself.
 
-- `engines.node` in `package.json` — what npm tells a consumer at install time
-- the `engines-floor` CI job — actually *runs* the built server on exactly that Node
-- `MIN_NODE` in `src/index.ts` — a startup guard, so an unsupported runtime gets a
-  readable sentence instead of a stack trace from inside `node_modules`
+The person who submits a pull request can explain its purpose, what caused the need for it (the defect or the missing capability), its effects (what it changes and what could break), and its value to the people who use the server. Review will question the design, its trade-offs and the proofs, and the submitter defends them in their own words.
 
-`make check` runs `check-node-floor`, which fails if those three ever disagree. If you
-raise the floor, raise it in all three; the check will tell you if you miss one.
+A change is not merged without that defence. Effects the submitter has not examined, or that the proofs show to be harmful, block it. A change that nobody can explain or defend is closed, whoever or whatever wrote it.
 
-Node 18 and Node 20 are both end-of-life (April 2025 and April 2026).
+## Issues and design decisions
 
-## Pull Request Process
+Bug reports and feature requests have their own templates. To ask for a Google API method the server does not expose yet, see [Asking for a method](docs/coverage.md#asking-for-a-method).
 
-1. Update documentation for any new features or changes
-2. Ensure all tests pass locally
-3. Submit PR with clear description of changes
-4. Address any review feedback
-5. Ensure CI checks pass
-6. Squash commits if requested
+Decisions are recorded as Agent Decision Records (ADRs) in [docs/architecture/](docs/architecture/), created and checked with `docs/scripts/adr`. A change that needs a design decision records it first, as a proposed ADR, and the maintainer accepts it before the code is written. If you are not sure whether a change needs a decision, ask in its issue. [AGENTS.md](AGENTS.md#decisions) lists the commands.
 
-## Additional Resources
+For background on the code:
 
-- **[How it works](docs/how-it-works.md)** — the build-time / runtime split, the descriptor, the factory
-- **[API coverage](docs/coverage.md)** — what's exposed, what isn't, and how to ask for more
-- **[The full API surface](docs/api-surface.md)** — every method Google publishes, plus the three APIs we don't target yet
-- **[Architecture decisions](docs/architecture/)** — the ADRs, including why this server owns its Google client outright
+- [How it works](docs/how-it-works.md): the build-time and runtime split, the descriptor, the factory
+- [API coverage](docs/coverage.md): what is exposed, what is not, and how to add an operation
+- [The full API surface](docs/api-surface.md): every method Google publishes for the APIs the server targets
 
-## Questions or Need Help?
+## Licence
 
-Feel free to open an issue for:
-- Bug reports
-- Feature requests
-- Questions about the codebase
-- Suggestions for improvements
+Contributions are made under the [Apache License 2.0](LICENSE).
 
-## License
+This project was MIT-licensed through v3.0.0. The MIT notice is kept in [LICENSE-MIT](LICENSE-MIT), and contributors from that period are credited in [NOTICE](NOTICE). Apache 2.0 adds an explicit patent grant and a requirement to state changes, and takes away nothing MIT allowed.
 
-By contributing, you agree that your contributions will be licensed under the
-[Apache License 2.0](LICENSE).
+## Conduct
 
-This project was MIT-licensed through v3.0.0. That history is preserved: the MIT notice
-is retained in `LICENSE-MIT`, and contributors from that period are credited in `NOTICE`.
-Apache 2.0 adds an explicit patent grant and a requirement to state changes — it does not
-restrict what MIT allowed.
+Participation is covered by the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Security
+
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, not in a public issue.
