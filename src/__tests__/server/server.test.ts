@@ -4,7 +4,7 @@
  * We mock the MCP SDK (ESM-only) and verify that createServer
  * wires handlers correctly and maps responses/errors.
  */
-import { beforeAll, beforeEach, describe, expect, it, vi, type MockedFunction, type Mock } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockedFunction, type Mock } from 'vitest';
 
 
 // vi.mock is hoisted above module-level consts, so the factory's captures must
@@ -223,6 +223,58 @@ describe('createServer', () => {
       });
 
       expect(mockHandleToolCall).toHaveBeenCalledWith('manage_accounts', {});
+    });
+  });
+
+  // Tool arguments carry message bodies, recipients, queries and document text, and
+  // stderr ends up in host logs. The per-call line names the tool and operation only.
+  describe('call logging', () => {
+    let stderr: string[];
+
+    beforeEach(() => {
+      stderr = [];
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+        stderr.push(String(chunk));
+        return true;
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('logs the tool and operation, and nothing else from the arguments', async () => {
+      mockHandleToolCall.mockResolvedValue({ text: 'ok', refs: {} });
+
+      await callToolHandler({
+        params: {
+          name: 'manage_email',
+          arguments: {
+            operation: 'send',
+            email: 'owner@example.com',
+            to: 'recipient@example.com',
+            body: 'the quarterly numbers are attached',
+          },
+        },
+      });
+
+      const logged = stderr.join('');
+      expect(logged).toContain('call: manage_email send\n');
+      expect(logged).not.toContain('owner@example.com');
+      expect(logged).not.toContain('recipient@example.com');
+      expect(logged).not.toContain('quarterly numbers');
+    });
+
+    it('does not echo an operation value that is not an operation name', async () => {
+      mockHandleToolCall.mockResolvedValue({ text: 'ok', refs: {} });
+
+      await callToolHandler({
+        params: { name: 'manage_email', arguments: { operation: 'send this to bob@example.com' } },
+      });
+
+      const logged = stderr.join('');
+      expect(logged).toContain('call: manage_email\n');
+      expect(logged).not.toContain('bob@example.com');
     });
   });
 });
