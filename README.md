@@ -18,6 +18,8 @@ First, you need **Google OAuth credentials** — the one prerequisite common to 
 3. Enable the APIs you want (Gmail, Calendar, Drive, Sheets, Docs, Tasks, Meet — and **People API** for contacts, which is what Google calls it in the console)
 4. Keep the **Client ID** and **Client Secret** handy — you'll paste them in below
 
+The OAuth client is yours, so Google's terms for AI tools apply to you as its developer; see [Google's terms for AI tools](#googles-terms-for-ai-tools) before you start.
+
 Then pick the path that matches how you work. All three run the same server.
 
 Node 22.12 or newer. (Node 18 and 20 are both end-of-life.)
@@ -207,6 +209,34 @@ Open core works by keeping the good part back. The free thing is a lead magnet, 
 The one obligation is attribution: keep the notices ([`NOTICE`](NOTICE), [`LICENSE`](LICENSE)) with the code. That's it.
 
 Through v3.0.0 this project was MIT-licensed, and that history is preserved rather than erased — MIT-era contributions keep their original notice in [`LICENSE-MIT`](LICENSE-MIT), and their authors are credited in [`NOTICE`](NOTICE). Apache 2.0 takes back nothing MIT permitted.
+
+## Google's terms for AI tools
+
+On November 24, 2026 Google published the [Workspace AI Tools Addendum](https://workspace.google.com/terms/ai-tools/) to its API terms. It applies "If you use or authorize any GWS Access Tool to access or interact with any GWS Access Point". This server is such a tool, and the Workspace APIs it calls are such access points. In Google's words:
+
+> "The GWS Access Tool must use a Google MCP where the GWS Access Tool is or is driven by an AI Agent, an AI Harness or an AI model or service employing an AI model."
+
+> "You may not obfuscate or otherwise allow any GWS Access Tool to avoid classification as a GWS Access Tool or to circumvent this requirement to use a Google MCP."
+
+> You may not "Retain any user data obtained via GWS Access Tools or any Google Technical Information after you have disconnected the GWS Access Tool or revoked its access to the GWS Access Point(s);"
+
+> "Google may immediately (1) restrict or remove the GWS Access Tool’s access to the GWS Access Point(s) and corresponding GWS Service(s); or (2) suspend or terminate your access to or use of the GWS Access Point(s) or corresponding GWS Service(s), as necessary in Google’s determination to stop the activity."
+
+Google's [quota usage tiers](https://developers.google.com/workspace/guides/quota-usage-tiers) page says how it enforces the MCP requirement, and where it does not apply:
+
+> "Starting February 1, 2027, external AI agents or similar access tools that call Google Workspace REST APIs directly instead of MCP are limited to Standard Tier quotas, regardless of the tier selected."
+
+> "Internal agentic use cases aren't required to use MCP." … "This exception applies only to projects used by users within the same Google Workspace organization"
+
+### How we read it
+
+- The project ships no OAuth client, and Google's [API Terms](https://developers.google.com/terms) say "Developer credentials may not be embedded in open source projects." You create your own client, so you are the developer these terms bind.
+- The server calls the Workspace REST APIs directly. It does not disguise itself: requests go out under your own OAuth client, with nothing that masks what drives them.
+- Google offers no MCP server for Meet, so Meet access through this server cannot use one.
+- The Addendum states no exemption for self-hosted or individual use. Google's quota page exempts internal use within one Workspace organization, enrolled by a super administrator.
+- Google describes the technical enforcement as REST quota limits from February 1, 2027.
+
+Whether to run this server under these terms is your decision. This is the project's reading, not legal advice. The sources, the full quotes and the open questions are in [ADR-204](docs/architecture/auth/ADR-204-googles-terms-for-ai-tools-november-2026.md).
 
 ## Usage
 
