@@ -13,8 +13,9 @@ vi.mock('../../server/handler.js', () => ({
 import { call, upload } from '../../google/client.js';
 import { loadManifest, generateHandler, generateSchema } from '../../factory/generator.js';
 import { patches } from '../../factory/patches.js';
-import { configurePolicies, draftOnlyEmail } from '../../factory/safety.js';
+import { configurePolicies, draftOnlyEmail, readOnly } from '../../factory/safety.js';
 import { handleQueue } from '../../server/queue.js';
+import { requestFor, queryOf } from '../support/request.js';
 
 const mockCall = call as MockedFunction<typeof call>;
 const mockUpload = upload as MockedFunction<typeof upload>;
@@ -139,5 +140,134 @@ describe('forward reports a draft as a draft', () => {
     expect(manifest.services.gmail.operations.forward.params?.draft?.type).toBe('boolean');
     const properties = generateSchema(manifest.services.gmail).inputSchema.properties as Record<string, { type: string }>;
     expect(properties.draft.type).toBe('boolean');
+  });
+});
+
+// #230 made Calendar email guests (sendUpdates, default 'all') and let Drive email the
+// person a file is shared with (notify). Under draft-only-email neither may send: an
+// unstated sendUpdates becomes 'none' and the response says so, an explicit send is
+// refused before Google is called, and so is a share with notify: true.
+describe('draft-only-email keeps Calendar and Drive from emailing anyone', () => {
+  const calendar = () => generateHandler(manifest.services.calendar, patches.calendar);
+  const drive = () => generateHandler(manifest.services.drive, patches.drive);
+  const at = (i: number) => mockCall.mock.calls[i] as unknown as [string, string, Record<string, unknown>];
+  const sentUpdates = async (i: number) => {
+    const [service, resource, params] = at(i);
+    return queryOf(await requestFor(service, resource, params)).sendUpdates;
+  };
+
+  const writes: Record<string, Record<string, unknown>> = {
+    create: { operation: 'create', email: 'u@t.com', summary: 'Review', start: 'X', end: 'Y', attendees: 'a@t.com' },
+    quickAdd: { operation: 'quickAdd', email: 'u@t.com', text: 'Lunch with a@t.com tomorrow at noon' },
+    update: { operation: 'update', email: 'u@t.com', eventId: 'evt-1', summary: 'Moved' },
+    delete: { operation: 'delete', email: 'u@t.com', eventId: 'evt-1' },
+  };
+  const resources: Record<string, string> = {
+    create: 'events.insert', quickAdd: 'events.quickAdd', update: 'events.patch', delete: 'events.delete',
+  };
+
+  beforeEach(() => {
+    configurePolicies([draftOnlyEmail]);
+    mockCall.mockResolvedValue({ id: 'evt-1', summary: 'Review' });
+  });
+  afterEach(() => configurePolicies([]));
+
+  it.each(Object.keys(writes))('%s without sendUpdates emails no guest, and says why', async (op) => {
+    const result = await calendar()(writes[op]);
+
+    expect(result.refs?.blocked).toBeUndefined();
+    expect(at(0)[1]).toBe(resources[op]);
+    expect(await sentUpdates(0)).toBe('none');
+    expect(result.text).toContain('Guests were not emailed');
+    expect(result.text).toContain('draft-only-email');
+  });
+
+  it.each(Object.keys(writes))('%s with an explicit send is refused before Google is called', async (op) => {
+    for (const sendUpdates of ['all', 'externalOnly']) {
+      const result = await calendar()({ ...writes[op], sendUpdates });
+
+      expect(result.refs?.blocked, `${op} ${sendUpdates}`).toBe(true);
+      expect(result.text).toContain(`sendUpdates: '${sendUpdates}'`);
+      expect(result.text).toContain("sendUpdates: 'none'");
+    }
+    expect(mockCall).not.toHaveBeenCalled();
+  });
+
+  it('honours an explicit sendUpdates: none without comment', async () => {
+    const result = await calendar()({ ...writes.update, sendUpdates: 'none' });
+
+    expect(await sentUpdates(0)).toBe('none');
+    expect(result.text).not.toContain('draft-only-email');
+  });
+
+  it('creates an event with no guests quietly: there was nobody to email', async () => {
+    const { attendees: _a, ...noGuests } = writes.create;
+    const result = await calendar()(noGuests);
+
+    expect(await sentUpdates(0)).toBe('none');
+    expect(result.text).not.toContain('emailed');
+  });
+
+  it('removing a Meet link (the full events.update) emails no guest', async () => {
+    mockCall
+      .mockResolvedValueOnce({ id: 'evt-1', summary: 'Standup', hangoutLink: 'https://meet.google.com/abc' })
+      .mockResolvedValueOnce({ id: 'evt-1', summary: 'Standup' });
+
+    const result = await calendar()({ operation: 'update', email: 'u@t.com', eventId: 'evt-1', meet: false });
+
+    expect(at(1)[1]).toBe('events.update');
+    expect(await sentUpdates(1)).toBe('none');
+    expect(result.text).toContain('Guests were not emailed');
+  });
+
+  it('still refuses a write read-only forbids, whichever policy comes first', async () => {
+    for (const policies of [[draftOnlyEmail, readOnly], [readOnly, draftOnlyEmail]]) {
+      configurePolicies(policies);
+      const result = await calendar()(writes.update);
+      expect(result.refs?.blocked, policies.map((p) => p.name).join(',')).toBe(true);
+    }
+    expect(mockCall).not.toHaveBeenCalled();
+  });
+
+  it('refuses a share with notify: true before Google is called', async () => {
+    for (const notify of [true, 'true']) {
+      const result = await drive()({ operation: 'share', email: 'u@t.com', fileId: 'f-1', shareEmail: 'bob@t.com', notify });
+
+      expect(result.refs?.blocked, `notify=${JSON.stringify(notify)}`).toBe(true);
+      expect(result.text).toContain('notify: true');
+      expect(result.text).toContain('notify: false');
+    }
+    expect(mockCall).not.toHaveBeenCalled();
+  });
+
+  it('shares quietly, as before, when notify is left out or false', async () => {
+    for (const extra of [{}, { notify: false }]) {
+      mockCall.mockClear();
+      const result = await drive()({ operation: 'share', email: 'u@t.com', fileId: 'f-1', shareEmail: 'bob@t.com', ...extra });
+
+      expect(result.refs?.blocked, JSON.stringify(extra)).toBeUndefined();
+      expect(at(0)[2].sendNotificationEmail).toBe(false);
+      expect(result.text).not.toContain('emailed');
+    }
+  });
+});
+
+describe('without draft-only-email, Calendar emails guests as #230 made it', () => {
+  const calendar = () => generateHandler(manifest.services.calendar, patches.calendar);
+
+  beforeEach(() => mockCall.mockResolvedValue({ id: 'evt-1', summary: 'Review' }));
+
+  it.each([
+    ['create', { summary: 'Review', start: 'X', end: 'Y', attendees: 'a@t.com' }, 'events.insert'],
+    ['quickAdd', { text: 'Lunch with a@t.com tomorrow at noon' }, 'events.quickAdd'],
+    ['update', { eventId: 'evt-1', summary: 'Moved' }, 'events.patch'],
+    ['delete', { eventId: 'evt-1' }, 'events.delete'],
+  ] as const)('%s defaults to sendUpdates: all and adds no policy note', async (operation, extra, resource) => {
+    const result = await calendar()({ operation, email: 'u@t.com', ...extra });
+
+    const [service, method, params] = mockCall.mock.calls[0] as unknown as [string, string, Record<string, unknown>];
+    expect(method).toBe(resource);
+    expect(queryOf(await requestFor(service, method, params)).sendUpdates).toBe('all');
+    expect(result.text).not.toContain('draft-only-email');
   });
 });

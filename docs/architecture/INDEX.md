@@ -35,6 +35,7 @@ _OAuth, credential management, multi-account_
 | [ADR-201](./auth/ADR-201-own-oauth-flow-with-token-service.md) | Own OAuth flow with per-account token service | accepted |
 | [ADR-202](./auth/ADR-202-per-account-access-level-enforced-at-call-time.md) | Per-account access level, enforced at call time | accepted |
 | [ADR-203](./auth/ADR-203-safety-policy-file-enforced-at-the-google-client.md) | Safety policy file, enforced at the Google client | proposed |
+| [ADR-204](./auth/ADR-204-googles-terms-for-ai-tools-november-2026.md) | Google's November 2026 terms for AI tools that access Workspace | proposed |
 | [ADR-205](./auth/ADR-205-removing-an-account-disconnects-it.md) | Removing an account disconnects it | proposed |
 
 ## API Surface
