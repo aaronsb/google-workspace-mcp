@@ -1,46 +1,45 @@
-## Description
-Please include a summary of the changes and which issue is fixed. Include relevant motivation and context.
+## Summary
 
-Fixes # (issue)
+<!-- What changes, in a few sentences. -->
 
-## Type of Change
-Please delete options that are not relevant.
+## Issue
 
-- [ ] Bug fix (non-breaking change which fixes an issue)
-- [ ] New feature (non-breaking change which adds functionality)
-- [ ] Breaking change (fix or feature that would cause existing functionality to not work as expected)
-- [ ] Documentation update
-- [ ] Performance improvement
-- [ ] Code refactoring
-- [ ] Test coverage improvement
+<!-- Closes #N, or "none". -->
 
-## Testing Performed
-Please describe the tests you ran to verify your changes:
+## Proof
 
-1. Unit Tests:
-   - [ ] Added new tests for new functionality
-   - [ ] All existing tests pass
-   - [ ] Test coverage maintained/improved
+<!-- Required. Each command you ran and its result. Name each new test or check, and show it failing before the change (or with the defect planted on a copy of the file) and passing after. AGENTS.md has the gate and the procedure. -->
 
-2. Integration Testing:
-   - [ ] Tested with real Google Workspace accounts
-   - [ ] Verified OAuth flow
-   - [ ] Checked error handling
+- [ ] `make check`:
+- [ ] New tests seen failing, then passing:
+- [ ] `make test-integration` (live Google; run when the change alters a request Google receives, otherwise say why not):
 
-## Checklist
-- [ ] My code follows the style guidelines of this project
-- [ ] I have performed a self-review of my code
-- [ ] I have commented my code, particularly in hard-to-understand areas
-- [ ] I have made corresponding changes to the documentation
-- [ ] My changes generate no new warnings
-- [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] New and existing unit tests pass locally with my changes
+## Google-side effects
 
-## Security Considerations
-- [ ] I have followed security best practices
-- [ ] No sensitive information is exposed
-- [ ] API keys and tokens are properly handled
-- [ ] Input validation is implemented where necessary
+<!-- Required. Answer each line with "no", or say what changes and how it is gated (which safety policy applies, whether a preview is required). -->
 
-## Additional Notes
-Add any other context about the pull request here.
+- OAuth scopes requested:
+- Sends email, or sends invitations or updates to other people:
+- Shares or unshares a file, or invites anyone:
+- Data the server keeps, where, and for how long:
+- Reads from Google that the user did not ask for (background reads, prefetching):
+
+## Purpose, cause, effects, value
+
+<!-- Required, in your own words.
+- Purpose: what the change is for.
+- Cause: the defect or missing capability that made it necessary.
+- Effects: what it changes, and what could break.
+- Value: what it is worth to the people who use the server. -->
+
+## Defence
+
+<!-- Required, in your own words. Why this approach over the alternatives, and what it costs. Review will question the design, the trade-offs and the proofs. -->
+
+## How the code was written
+
+<!-- Required. One of: with AI agents (name the model and tool, if known); by hand; or mixed (say which parts). -->
+
+## Not verified
+
+<!-- What you could not check, and why. Write "nothing" if so. -->
