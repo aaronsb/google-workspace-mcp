@@ -114,7 +114,7 @@ operations:
         type: string
         enum: [all, externalOnly, none]
         default: all
-        description: "Who Google emails about this change, on `create`, `quickAdd`, `update` and `delete`. 'all' (default) emails every guest an invitation, update or cancellation; 'externalOnly' emails only guests outside your Google Workspace domain; 'none' sends no email."
+        description: "Who Google emails about this change, on `create`, `quickAdd`, `update` and `delete`. 'all' (default) emails every guest an invitation, update or cancellation; 'externalOnly' emails only guests outside your Google Workspace domain; 'none' sends no email. Under the draft-only-email safety policy it is 'none' when left out, and 'all' or 'externalOnly' is refused."
 
   quickAdd:
     type: action
@@ -132,7 +132,7 @@ operations:
         type: string
         enum: [all, externalOnly, none]
         default: all
-        description: "Who Google emails about this change, on `create`, `quickAdd`, `update` and `delete`. 'all' (default) emails every guest an invitation, update or cancellation; 'externalOnly' emails only guests outside your Google Workspace domain; 'none' sends no email."
+        description: "Who Google emails about this change, on `create`, `quickAdd`, `update` and `delete`. 'all' (default) emails every guest an invitation, update or cancellation; 'externalOnly' emails only guests outside your Google Workspace domain; 'none' sends no email. Under the draft-only-email safety policy it is 'none' when left out, and 'all' or 'externalOnly' is refused."
     defaults:
       calendarId: primary
 
@@ -185,7 +185,7 @@ operations:
         type: string
         enum: [all, externalOnly, none]
         default: all
-        description: "Who Google emails about this change, on `create`, `quickAdd`, `update` and `delete`. 'all' (default) emails every guest an invitation, update or cancellation; 'externalOnly' emails only guests outside your Google Workspace domain; 'none' sends no email."
+        description: "Who Google emails about this change, on `create`, `quickAdd`, `update` and `delete`. 'all' (default) emails every guest an invitation, update or cancellation; 'externalOnly' emails only guests outside your Google Workspace domain; 'none' sends no email. Under the draft-only-email safety policy it is 'none' when left out, and 'all' or 'externalOnly' is refused."
     defaults:
       calendarId: primary
 
@@ -205,7 +205,7 @@ operations:
         type: string
         enum: [all, externalOnly, none]
         default: all
-        description: "Who Google emails about this change, on `create`, `quickAdd`, `update` and `delete`. 'all' (default) emails every guest an invitation, update or cancellation; 'externalOnly' emails only guests outside your Google Workspace domain; 'none' sends no email."
+        description: "Who Google emails about this change, on `create`, `quickAdd`, `update` and `delete`. 'all' (default) emails every guest an invitation, update or cancellation; 'externalOnly' emails only guests outside your Google Workspace domain; 'none' sends no email. Under the draft-only-email safety policy it is 'none' when left out, and 'all' or 'externalOnly' is refused."
     defaults:
       calendarId: primary
 
