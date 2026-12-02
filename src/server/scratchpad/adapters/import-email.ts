@@ -47,6 +47,7 @@ export async function importEmail(
 
     const lines = body.split('\n');
     scratchpads.appendRawLines(scratchpadId, lines);
+    scratchpads.recordSource(scratchpadId, email);
 
     // Register email file attachments in scratchpad side-table
     let attCount = 0;
@@ -70,13 +71,14 @@ export async function importEmail(
             const filePath = await prepareAccountWrite(email, safeFilename);
             await fs.writeFile(filePath, buffer);
 
-            // Register in scratchpad
+            // Register in scratchpad; the scratchpad owns the file it wrote
             scratchpads.attach(scratchpadId, {
               source: 'import',
               filename: safeFilename,
               mimeType: att.mimeType,
               size: buffer.length,
               location: filePath,
+              owned: true,
             });
             attCount++;
           } catch {

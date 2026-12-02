@@ -41,6 +41,7 @@ export async function importDriveFile(
     const lines = content.split('\n');
 
     scratchpads.appendRawLines(scratchpadId, lines);
+    scratchpads.recordSource(scratchpadId, email);
 
     return {
       text: `Imported "${file.name}" (${lines.length} lines) into scratchpad ${scratchpadId}.`,

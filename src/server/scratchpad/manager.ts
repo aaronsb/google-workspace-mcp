@@ -4,6 +4,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { getEpoch } from '../handler.js';
 import { validate } from './validate.js';
 import { getByPath, setByPath, deleteByPath } from './json-path.js';
@@ -35,6 +36,12 @@ export interface AttachmentRef {
   size: number;
   /** Absolute path inside the workspace. Drive files are downloaded on attach. */
   location: string;
+  /**
+   * The scratchpad wrote this file (an import's attachment or extracted image), so
+   * discarding the scratchpad deletes it. A file attached by name, or downloaded from
+   * Drive on attach, is the user's and is never owned.
+   */
+  owned?: boolean;
 }
 
 export interface Scratchpad {
@@ -43,6 +50,8 @@ export interface Scratchpad {
   format: ScratchpadFormat;
   attachments: Map<string, AttachmentRef>;
   binding?: LiveBinding;
+  /** Accounts whose content an import put in this scratchpad. */
+  sourceAccounts: Set<string>;
   label?: string;
   lastTouchedEpoch: number;
   createdAt: Date;
@@ -84,6 +93,7 @@ export class ScratchpadManager {
       lines,
       format: opts?.format ?? 'text',
       attachments: new Map(),
+      sourceAccounts: new Set(),
       label: opts?.label,
       lastTouchedEpoch: getEpoch(),
       createdAt: new Date(),
@@ -371,6 +381,23 @@ export class ScratchpadManager {
     return true;
   }
 
+  /** Record that an import put content from this account in the scratchpad. */
+  recordSource(id: string, account: string): boolean {
+    const sp = this.get(id);
+    if (!sp) return false;
+    sp.sourceAccounts.add(account);
+    return true;
+  }
+
+  /**
+   * Hand an owned attachment's file over to the user: discarding the scratchpad no
+   * longer deletes it. Used when a send leaves the file where the user asked for it.
+   */
+  releaseAttachmentFile(id: string, refId: string): void {
+    const ref = this.get(id)?.attachments.get(refId);
+    if (ref) ref.owned = false;
+  }
+
   /** Get the live binding, if any. */
   getBinding(id: string): LiveBinding | undefined {
     const sp = this.get(id);
@@ -566,27 +593,44 @@ export class ScratchpadManager {
     return true;
   }
 
-  /** Discard and invalidate a scratchpad. */
+  /** Discard a scratchpad and delete the files its imports wrote. */
   discard(id: string): boolean {
-    return this.scratchpads.delete(id);
+    const sp = this.scratchpads.get(id);
+    if (!sp) return false;
+    this.drop(sp);
+    return true;
   }
 
   /**
-   * Discard every scratchpad whose live binding names the account, and return how many
-   * went. Called when the account is removed or Google revokes its access.
-   *
-   * Only a live binding records an account. A scratchpad filled by an import with no
-   * binding does not say where its content came from, so it is not found here.
+   * Discard every scratchpad holding content from the account, through a live binding
+   * or an import, and return how many went. Called when the account is removed or
+   * Google revokes its access.
    */
   discardByAccount(account: string): number {
     let discarded = 0;
-    for (const [id, sp] of this.scratchpads) {
-      if (sp.binding?.account === account) {
-        this.scratchpads.delete(id);
+    for (const sp of [...this.scratchpads.values()]) {
+      if (sp.binding?.account === account || sp.sourceAccounts.has(account)) {
+        this.drop(sp);
         discarded++;
       }
     }
     return discarded;
+  }
+
+  /**
+   * Forget a scratchpad and delete the files it owns. A file that is already gone, or
+   * that is now a directory, is left as it is.
+   */
+  private drop(sp: Scratchpad): void {
+    this.scratchpads.delete(sp.id);
+    for (const ref of sp.attachments.values()) {
+      if (!ref.owned) continue;
+      try {
+        rmSync(ref.location, { force: true });
+      } catch {
+        // A directory or an unremovable file stays; the account's folder goes on removal.
+      }
+    }
   }
 
   /** List all active scratchpads. */

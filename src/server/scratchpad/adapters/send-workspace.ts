@@ -54,9 +54,12 @@ export async function sendWorkspace(
         await verifyAccountReadable(email, att.location);
         const destPath = resolveAccountPath(email, path.join(targetDir, path.basename(att.filename)));
         await verifyPathSafety(destPath, accountDir);
-        // Only copy if source and dest differ (workspace files may already be in place)
         if (path.resolve(att.location) !== destPath) {
           await fs.copyFile(att.location, destPath);
+        } else {
+          // The file already sits where the user asked for it: it is theirs now, and
+          // discarding the scratchpad must not delete it.
+          scratchpads.releaseAttachmentFile(scratchpadId, att.refId);
         }
         copiedCount++;
       } catch (err) {

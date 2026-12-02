@@ -63,6 +63,7 @@ async function importDocMarkdown(
 
     scratchpads.appendRawLines(scratchpadId, cleanedLines);
     scratchpads.setFormat(scratchpadId, 'markdown');
+    scratchpads.recordSource(scratchpadId, email);
 
     const attNote = attachmentCount > 0 ? ` (${attachmentCount} embedded image(s) extracted as attachments)` : '';
     return {
@@ -114,6 +115,7 @@ async function importDocJson(
       account: email,
       revisionId,  // optimistic-concurrency seed for batchUpdate (#79)
     });
+    scratchpads.recordSource(scratchpadId, email);
 
     return {
       text: `Imported doc as JSON (${lines.length} lines, ${tabCount} tab(s)) into scratchpad ${scratchpadId}.\n` +
@@ -144,7 +146,7 @@ function countTabs(tabs: unknown): number {
 
 /**
  * Strip base64 data URIs from markdown, save images to the account's workspace folder,
- * and register them as attachments in the scratchpad side-table.
+ * and register them as attachments the scratchpad owns.
  */
 async function stripBase64Images(
   markdown: string,
@@ -189,6 +191,7 @@ async function stripBase64Images(
       mimeType,
       size: buffer.length,
       location: filePath,
+      owned: true,
     });
 
     const refId = attachResult?.refId ?? `att-${i + 1}`;

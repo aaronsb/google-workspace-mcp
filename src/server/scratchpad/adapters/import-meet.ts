@@ -97,6 +97,7 @@ export async function importMeet(
 
     scratchpads.appendRawLines(scratchpadId, lines);
     scratchpads.setFormat(scratchpadId, 'markdown');
+    scratchpads.recordSource(scratchpadId, email);
     // No live binding — transcripts are read-only
 
     return {
