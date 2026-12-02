@@ -146,15 +146,20 @@ function formatRemoval(result: DisconnectResult): string {
   if (result.removedRegistryEntry) cleared.push('account registry entry');
   cleared.push('cached access token');
   if (result.discardedScratchpads > 0) {
-    cleared.push(`${result.discardedScratchpads} scratchpad${result.discardedScratchpads === 1 ? '' : 's'} bound to this account`);
+    cleared.push(`${result.discardedScratchpads} scratchpad${result.discardedScratchpads === 1 ? '' : 's'} holding this account's content`);
   }
   cleared.push('session context');
+  if (result.workspaceFolder.status === 'deleted') cleared.push('workspace folder');
 
+  const folder = result.workspaceFolder;
   return [
     `Account removed: ${result.email}`,
     '',
     google,
     `- Local data cleared: ${cleared.join(', ')}.`,
+    ...(folder.status === 'refused'
+      ? [`- Workspace folder not deleted: ${folder.reason}. Check ${folder.path} and delete it by hand.`]
+      : []),
   ].join('\n');
 }
 
@@ -361,6 +366,8 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
           revoked: result.revocation.revoked,
           ...(result.revocation.revoked ? {} : { revokeError: result.revocation.reason }),
           discardedScratchpads: result.discardedScratchpads,
+          workspaceFolder: result.workspaceFolder.status,
+          ...(result.workspaceFolder.status === 'refused' ? { workspaceFolderError: result.workspaceFolder.reason } : {}),
         },
       };
     }

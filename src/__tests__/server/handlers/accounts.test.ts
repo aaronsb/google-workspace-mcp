@@ -90,6 +90,7 @@ describe('handleAccounts', () => {
       removedCredential: true,
       removedDisconnectedRecord: false,
       discardedScratchpads: 2,
+      workspaceFolder: { status: 'deleted' as const, path: '/ws/a_at_test_dot_com' },
     };
 
     it('says access was revoked at Google and what was cleared locally', async () => {
@@ -102,8 +103,37 @@ describe('handleAccounts', () => {
       expect(result.text).toContain('Access revoked at Google');
       expect(result.text).toContain('stored credential');
       expect(result.text).toContain('account registry entry');
-      expect(result.text).toContain('2 scratchpads bound to this account');
-      expect(result.refs).toMatchObject({ status: 'removed', email: 'a@test.com', revoked: true });
+      expect(result.text).toContain("2 scratchpads holding this account's content");
+      expect(result.text).toContain('workspace folder');
+      expect(result.refs).toMatchObject({
+        status: 'removed', email: 'a@test.com', revoked: true, workspaceFolder: 'deleted',
+      });
+    });
+
+    it('does not list a workspace folder the account never had', async () => {
+      mockDisconnect.mockResolvedValue({
+        ...cleared, workspaceFolder: { status: 'absent', path: '/ws/a_at_test_dot_com' }, revocation: { revoked: true },
+      });
+
+      const result = await handleAccounts({ operation: 'remove', email: 'a@test.com' });
+
+      expect(result.text).not.toContain('workspace folder');
+      expect(result.refs).toMatchObject({ workspaceFolder: 'absent' });
+    });
+
+    it('says when the workspace folder was refused, and why', async () => {
+      mockDisconnect.mockResolvedValue({
+        ...cleared,
+        workspaceFolder: { status: 'refused', path: '/ws/a_at_test_dot_com', reason: 'it is a symbolic link, not a folder' },
+        revocation: { revoked: true },
+      });
+
+      const result = await handleAccounts({ operation: 'remove', email: 'a@test.com' });
+
+      expect(result.text).toContain('Workspace folder not deleted: it is a symbolic link, not a folder');
+      expect(result.refs).toMatchObject({
+        workspaceFolder: 'refused', workspaceFolderError: 'it is a symbolic link, not a folder',
+      });
     });
 
     it('says revocation did not go through, why, and where to revoke by hand', async () => {
