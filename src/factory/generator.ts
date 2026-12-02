@@ -187,15 +187,15 @@ export function generateHandler(
   };
   const domain = domainMap[service.tool_name] ?? service.google_service;
 
-  return async (params: Record<string, unknown>): Promise<HandlerResponse> => {
-    const operation = params.operation as string;
+  return async (callerParams: Record<string, unknown>): Promise<HandlerResponse> => {
+    const operation = callerParams.operation as string;
     const opDef = service.operations[operation];
     if (!opDef) {
       throw new Error(`Unknown ${service.google_service} operation: ${operation}`);
     }
 
-    const account = service.requires_email ? requireEmail(params) : '';
-    const ctx: PatchContext = { operation, params, account };
+    const account = service.requires_email ? requireEmail(callerParams) : '';
+    const ctx: PatchContext = { operation, params: callerParams, account };
 
     // Safety policies — run before anything else, including custom handlers.
     // A blocked operation never reaches the handler or Google.
@@ -211,6 +211,15 @@ export function generateHandler(
         refs: { blocked: true, policy: policyResult.reason },
       };
     }
+
+    // A downgrade changes params before anything runs (draft-only-email turning a
+    // calendar write's guest email off), and says so in the response.
+    const downgraded = policyResult.action === 'downgrade' && policyResult.params;
+    const params = downgraded ? { ...callerParams, ...policyResult.params } : callerParams;
+    ctx.params = params;
+    const policyNote = downgraded && policyResult.reason
+      ? `\n\n**Safety policy:** ${policyResult.reason}`
+      : '';
 
     // Context map for next-steps placeholder resolution — built once,
     // used whether the request goes through a custom handler or the
@@ -232,7 +241,7 @@ export function generateHandler(
       const response = await patch.customHandlers[operation](params, account);
       return {
         ...response,
-        text: response.text + framingFooter(),
+        text: response.text + policyNote + framingFooter(),
       };
     }
 
@@ -299,7 +308,7 @@ export function generateHandler(
 
     return {
       ...formatted,
-      text: formatted.text + framingFooter(),
+      text: formatted.text + policyNote + framingFooter(),
     };
   };
 }

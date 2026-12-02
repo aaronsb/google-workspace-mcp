@@ -29,6 +29,11 @@
  *
  * `manage_accounts` and `manage_workspace` are also hand-registered and need no check:
  * neither writes through a Google API.
+ *
+ * Only `generateHandler` applies a 'downgrade'. Batch and the scratchpad act on blocks
+ * alone. That holds while the only downgrade is draft-only-email's sendUpdates: 'none':
+ * batch reaches no calendar write, and the scratchpad's calendar_event never sets
+ * sendUpdates, so Google emails nobody.
  */
 
 import { readCredential } from '../accounts/credentials.js';
@@ -42,9 +47,18 @@ export type PolicyAction = 'allow' | 'block' | 'downgrade';
 /** Result of a policy check. */
 export interface PolicyResult {
   action: PolicyAction;
+  /**
+   * For 'block': what was refused, why, and the way through. For 'downgrade': what the
+   * policy changed and why; `generateHandler` appends it to the response, so a downgrade
+   * is never silent. A downgrade with nothing worth telling the caller leaves it out.
+   */
   reason?: string;
-  /** For 'downgrade': replacement args to use instead. */
-  replacementArgs?: string[];
+  /**
+   * For 'downgrade': param values that replace the caller's before the operation runs.
+   * `generateHandler` applies them to a copy of the params, so the custom handler, the
+   * manifest mapping and every later hook see the downgraded call.
+   */
+  params?: Record<string, unknown>;
 }
 
 /**
@@ -89,42 +103,111 @@ export interface SafetyPolicy {
 
 // ── Built-in policies ────────────────────────────────────────────────
 
+/** Calendar operations that take `sendUpdates`, so Google may email the event's guests. */
+const CALENDAR_EMAILING_WRITES = ['create', 'quickAdd', 'update', 'delete'];
+
 /**
- * Draft-only email policy — blocks send/reply/forward unless the call only saves a draft,
- * allows everything else. Agents can read, search, triage, label and draft emails (in the
- * original thread, for replies and forwards) but cannot send on behalf of the user.
+ * Draft-only email policy — no email leaves on the user's behalf. Agents can read, search,
+ * triage, label and draft emails (in the original thread, for replies and forwards) but
+ * cannot send.
+ *
+ * Gmail is where mail is sent, but not the only place this server can make Google send
+ * it. Calendar event writes email guests through `sendUpdates`, and a Drive share emails
+ * the grantee with `notify: true` (#230). Both are covered here, by operation name like
+ * the Gmail rules, until enforcement moves to the Google method being called.
  */
 export const draftOnlyEmail: SafetyPolicy = {
   name: 'draft-only-email',
-  description: 'Block outbound email — agents can read and save drafts but not send',
-  applies: (service) => service === 'gmail',
-  evaluate: (_args, ctx) => {
-    const blocked = ['send', 'reply', 'replyAll', 'forward'];
-    // The exact test the Gmail handlers use to choose users.drafts.create over
-    // users.messages.send. A queue `$N` reference arrives as the string 'true'. Anything
-    // looser would allow a call the handler then sends.
-    const savesDraft = ctx.params.draft === true || ctx.params.draft === 'true';
-    if (blocked.includes(ctx.operation) && !savesDraft) {
-      return {
-        action: 'block',
-        reason: `Operation '${ctx.operation}' is blocked by draft-only email policy. ` +
-          `The agent can read, search, triage and draft emails but cannot send on behalf of the user. ` +
-          `Pass draft: true to save it as a draft instead.`,
-      };
-    }
-    // A filter that forwards sends every future match, with nobody in the loop for any of
-    // them. That is outbound mail, however it is set up.
-    const filterWrites = ['createFilter', 'updateFilter'];
-    if (filterWrites.includes(ctx.operation) && String(ctx.params.forwardTo ?? '').trim()) {
-      return {
-        action: 'block',
-        reason: `A filter that forwards mail is blocked by draft-only email policy: it would send every ` +
-          `future match to ${String(ctx.params.forwardTo)}. Filters that label, archive or mark mail are allowed.`,
-      };
-    }
-    return { action: 'allow' };
+  description: 'Block outbound email — agents can read and save drafts but not send; ' +
+    'calendar changes email no guests, and Drive shares cannot notify',
+  applies: (service, operation) =>
+    service === 'gmail' ||
+    (service === 'calendar' && CALENDAR_EMAILING_WRITES.includes(operation)) ||
+    (service === 'drive' && operation === 'share'),
+  evaluate: (_args, ctx, service) => {
+    if (service === 'calendar') return calendarGuestEmail(ctx);
+    if (service === 'drive') return driveShareNotification(ctx);
+    return gmailOutbound(ctx);
   },
 };
+
+/** The Gmail half of draft-only-email: sends, replies, forwards and forwarding filters. */
+function gmailOutbound(ctx: PatchContext): PolicyResult {
+  const blocked = ['send', 'reply', 'replyAll', 'forward'];
+  // The exact test the Gmail handlers use to choose users.drafts.create over
+  // users.messages.send. A queue `$N` reference arrives as the string 'true'. Anything
+  // looser would allow a call the handler then sends.
+  const savesDraft = ctx.params.draft === true || ctx.params.draft === 'true';
+  if (blocked.includes(ctx.operation) && !savesDraft) {
+    return {
+      action: 'block',
+      reason: `Operation '${ctx.operation}' is blocked by draft-only email policy. ` +
+        `The agent can read, search, triage and draft emails but cannot send on behalf of the user. ` +
+        `Pass draft: true to save it as a draft instead.`,
+    };
+  }
+  // A filter that forwards sends every future match, with nobody in the loop for any of
+  // them. That is outbound mail, however it is set up.
+  const filterWrites = ['createFilter', 'updateFilter'];
+  if (filterWrites.includes(ctx.operation) && String(ctx.params.forwardTo ?? '').trim()) {
+    return {
+      action: 'block',
+      reason: `A filter that forwards mail is blocked by draft-only email policy: it would send every ` +
+        `future match to ${String(ctx.params.forwardTo)}. Filters that label, archive or mark mail are allowed.`,
+    };
+  }
+  return { action: 'allow' };
+}
+
+/**
+ * The Calendar half: `sendUpdates` decides whether Google emails the guests, and the
+ * calendar handlers default it to 'all'. An explicit 'all' or 'externalOnly' is refused;
+ * left out, it becomes 'none' and the response says the guests were not told.
+ *
+ * Any other explicit value passes through untouched: 'none' is what this policy wants,
+ * and anything else is the handler's to reject.
+ */
+function calendarGuestEmail(ctx: PatchContext): PolicyResult {
+  const asked = ctx.params.sendUpdates;
+  if (asked === 'all' || asked === 'externalOnly') {
+    return {
+      action: 'block',
+      reason: `sendUpdates: '${asked}' on calendar '${ctx.operation}' is blocked by draft-only email policy: ` +
+        `Google would email the event's guests on behalf of the user. ` +
+        `Pass sendUpdates: 'none' (or leave it out) to make the change without emailing anyone.`,
+    };
+  }
+  if (asked !== undefined && asked !== null) return { action: 'allow' };
+
+  // A new event with no attendees has nobody to email, so there is nothing to tell the
+  // caller. Every other write could reach guests: those already on the event, or, for
+  // quickAdd, any the text names.
+  const nobodyToEmail = ctx.operation === 'create' && !String(ctx.params.attendees ?? '').trim();
+  return {
+    action: 'downgrade',
+    params: { sendUpdates: 'none' },
+    ...(nobodyToEmail ? {} : {
+      reason: `Guests were not emailed: the draft-only-email policy sends calendar changes with ` +
+        `sendUpdates: 'none', so no invitation, update or cancellation went out.`,
+    }),
+  };
+}
+
+/**
+ * The Drive half: a share stays quiet unless `notify` is true, which has Google email the
+ * grantee. The string 'true' (a queue `$N` reference) is refused as well, so a looser
+ * handler test later cannot open the route.
+ */
+function driveShareNotification(ctx: PatchContext): PolicyResult {
+  if (ctx.params.notify === true || ctx.params.notify === 'true') {
+    return {
+      action: 'block',
+      reason: `Sharing with notify: true is blocked by draft-only email policy: Google would email the ` +
+        `person on behalf of the user. Pass notify: false, or leave it out, to share without the email.`,
+    };
+  }
+  return { action: 'allow' };
+}
 
 /**
  * No-delete policy — blocks permanent deletion across all services.
@@ -361,7 +444,10 @@ export function getActivePolicies(): SafetyPolicy[] {
 
 /**
  * Run all active policies against an operation.
- * First block wins. Returns the most restrictive result.
+ *
+ * First block wins. A downgrade does NOT end the run: every later policy still sees the
+ * call, with the downgraded params, and can block it, so draft-only-email turning guest
+ * email off never lets a write past read-only. Downgrades from several policies merge.
  */
 export async function evaluatePolicies(
   args: string[],
@@ -369,22 +455,29 @@ export async function evaluatePolicies(
   service: string,
   op?: OperationInfo,
 ): Promise<PolicyResult> {
+  let params: Record<string, unknown> | undefined;
+  const reasons: string[] = [];
+
   for (const policy of activePolicies) {
     if (!policy.applies(service, ctx.operation)) continue;
 
-    const result = await policy.evaluate(args, ctx, service, op);
+    const seen = params ? { ...ctx, params: { ...ctx.params, ...params } } : ctx;
+    const result = await policy.evaluate(args, seen, service, op);
     if (result.action === 'block') {
       process.stderr.write(
         `[google-workspace-mcp] safety: BLOCKED ${service}.${ctx.operation} by ${policy.name}: ${result.reason}\n`,
       );
       return result;
     }
-    if (result.action === 'downgrade' && result.replacementArgs) {
+    if (result.action === 'downgrade' && result.params) {
       process.stderr.write(
-        `[google-workspace-mcp] safety: DOWNGRADED ${service}.${ctx.operation} by ${policy.name}: ${result.reason}\n`,
+        `[google-workspace-mcp] safety: DOWNGRADED ${service}.${ctx.operation} by ${policy.name}: ` +
+        `${JSON.stringify(result.params)}\n`,
       );
-      return result;
+      params = { ...params, ...result.params };
+      if (result.reason) reasons.push(result.reason);
     }
   }
-  return { action: 'allow' };
+  if (!params) return { action: 'allow' };
+  return { action: 'downgrade', params, ...(reasons.length ? { reason: reasons.join(' ') } : {}) };
 }
