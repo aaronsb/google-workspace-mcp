@@ -42,7 +42,7 @@ jobs:
         run: npm run build
 
       - name: Install mcpb CLI
-        run: npm install -g @anthropic-ai/mcpb
+        run: npm install -g @anthropic-ai/mcpb@2.1.2
 
       - name: Build the .mcpb bundle
         run: make mcpb
