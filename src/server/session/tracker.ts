@@ -4,17 +4,18 @@
  * Captures baseline workspace counters on first use per account,
  * refreshes periodically via fire-and-forget, and exposes current
  * deltas for context injection. A counter Google did not return is
- * held as unknown, and the baseline read is retried on the next call.
+ * held as unknown, never as zero.
  *
- * Refresh is gated by epoch distance — only polls Google APIs when
- * at least REFRESH_EPOCH_INTERVAL tool calls have elapsed since the
- * last refresh, keeping API usage bounded.
+ * Google is polled on a cadence of epoch distance: a refresh, or a
+ * retry of a baseline count that could not be read, runs only when at
+ * least REFRESH_EPOCH_INTERVAL tool calls have elapsed since the last
+ * one for the account, keeping API usage bounded.
  */
 
 import { call } from '../../google/client.js';
 
-/** Minimum epoch distance between refresh polls per account. */
-const REFRESH_EPOCH_INTERVAL = 10;
+/** Minimum epoch distance between polls per account: refreshes, and baseline retries. */
+export const REFRESH_EPOCH_INTERVAL = 10;
 
 export interface NextEvent {
   summary: string;
@@ -38,7 +39,7 @@ export interface AccountSession {
   initialized: boolean;
 }
 
-/** Whether both baseline counts were read. Until they are, each call reads them again. */
+/** Whether both baseline counts were read. Until they are, ensureBaseline retries them. */
 export function baselineCaptured(session: AccountSession): boolean {
   return session.baselineUnreadCount !== null && session.baselineTodayEmailCount !== null;
 }
@@ -119,18 +120,28 @@ async function fetchNextEvent(account: string): Promise<NextEvent | null> {
 export class SessionTracker {
   private sessions = new Map<string, AccountSession>();
   private unreadRefreshVersions = new Map<string, number>();
+  /** Epoch of the last baseline read per account, kept until the baseline is captured. */
+  private baselineAttemptEpochs = new Map<string, number>();
 
   /**
    * Capture the baseline counts for an account. Blocks until the reads settle.
    *
    * A read that fails leaves its value unknown, and the baseline is not captured until
-   * both counts are known: the next call for the account reads the missing values again.
-   * Recording a failure as 0 made the baseline false for the rest of the session, as when
-   * an account was read before its credential was stored.
+   * both counts are known. Recording a failure as 0 made the baseline false for the rest
+   * of the session, as when an account was read before its credential was stored.
+   *
+   * The missing values are read again on the refresh cadence, at most once per
+   * REFRESH_EPOCH_INTERVAL calls for the account. An account that cannot read Gmail at
+   * all (authorized for calendar only, say) fails both counts every time, and retrying
+   * on every call spent two Google calls per tool call for the whole session.
    */
   async ensureBaseline(email: string, epoch: number): Promise<void> {
     const existing = this.sessions.get(email);
     if (existing && baselineCaptured(existing)) return;
+
+    const lastAttempt = this.baselineAttemptEpochs.get(email);
+    if (lastAttempt !== undefined && epoch - lastAttempt < REFRESH_EPOCH_INTERVAL) return;
+    this.baselineAttemptEpochs.set(email, epoch);
 
     try {
       const [unread, today, nextEvt] = await Promise.allSettled([
@@ -168,6 +179,12 @@ export class SessionTracker {
         session.nextEvent = nextEvt.value;
       }
 
+      // The counts this attempt completed are fresh: the periodic refresh starts from here.
+      if (baselineCaptured(session)) {
+        this.baselineAttemptEpochs.delete(email);
+        session.lastRefreshedEpoch = epoch;
+      }
+
       // Nothing was read: hold no state, so the response shows no context at all.
       if (
         session.baselineUnreadCount === null
@@ -186,7 +203,7 @@ export class SessionTracker {
   /** Fire-and-forget async refresh, gated by epoch staleness. Never throws. */
   refresh(email: string, epoch: number): void {
     const session = this.sessions.get(email);
-    // Until the baseline is captured, ensureBaseline reads the counts on each call.
+    // Until the baseline is captured, ensureBaseline retries the counts on this cadence.
     if (!session?.initialized || !baselineCaptured(session)) return;
     if (epoch - session.lastRefreshedEpoch < REFRESH_EPOCH_INTERVAL) return;
     void this._doRefresh(email, epoch);
@@ -230,12 +247,14 @@ export class SessionTracker {
   forget(email: string): void {
     this.sessions.delete(email);
     this.unreadRefreshVersions.delete(email);
+    this.baselineAttemptEpochs.delete(email);
   }
 
   /** Clear all state (for testing). */
   reset(): void {
     this.sessions.clear();
     this.unreadRefreshVersions.clear();
+    this.baselineAttemptEpochs.clear();
   }
 
   private async _doRefresh(email: string, epoch: number): Promise<void> {

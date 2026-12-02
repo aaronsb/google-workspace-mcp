@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // Google JSON: no { success, data, stderr } envelope.
 vi.mock('../../../google/client.js');
 import { mockCall } from '../handlers/__mocks__/client.js';
-import { SessionTracker } from '../../../server/session/tracker.js';
+import { REFRESH_EPOCH_INTERVAL, SessionTracker } from '../../../server/session/tracker.js';
 
 // The counts come from two DIFFERENT Google calls, and these helpers name which:
 //   unread -> users.labels.get(INBOX).messagesUnread   — exact, maintained by Gmail
@@ -60,7 +60,7 @@ describe('SessionTracker', () => {
       expect(mockCall.mock.calls.length).toBe(callCount);
     });
 
-    it('records a count whose read failed as unknown, not 0, and reads it again next call', async () => {
+    it('records a count whose read failed as unknown, not 0, and reads it again after the interval', async () => {
       mockCall
         .mockResolvedValueOnce(unread(5))                       // unread ok
         .mockRejectedValueOnce(new Error('quota exceeded'))     // today fails
@@ -76,7 +76,7 @@ describe('SessionTracker', () => {
 
       // Only the missing count is read again; the unread baseline is kept.
       mockCall.mockResolvedValueOnce(today(12));
-      await tracker.ensureBaseline('user@test.com', 2);
+      await tracker.ensureBaseline('user@test.com', 1 + REFRESH_EPOCH_INTERVAL);
 
       expect(mockCall.mock.calls.slice(3).map(c => c[1])).toEqual(['users.messages.list']);
       expect(ctx.baselineUnreadCount).toBe(5);
@@ -84,7 +84,7 @@ describe('SessionTracker', () => {
       expect(ctx.currentTodayEmailCount).toBe(12);
     });
 
-    it('holds no counts when every baseline read fails, and captures them on the next call', async () => {
+    it('holds no counts when every baseline read fails, and captures them after the interval', async () => {
       mockCall.mockRejectedValue(new Error('No stored credential for user@test.com'));
 
       await tracker.ensureBaseline('user@test.com', 1);
@@ -99,7 +99,7 @@ describe('SessionTracker', () => {
         .mockResolvedValueOnce(unread(80000))
         .mockResolvedValueOnce(today(30))
         .mockResolvedValueOnce({ items: [] });
-      await tracker.ensureBaseline('user@test.com', 2);
+      await tracker.ensureBaseline('user@test.com', 1 + REFRESH_EPOCH_INTERVAL);
 
       const ctx = tracker.getContext('user@test.com')!;
       expect(ctx.baselineUnreadCount).toBe(80000);
@@ -122,6 +122,73 @@ describe('SessionTracker', () => {
       expect(ctx.currentUnreadCount).toBe(0);
       expect(ctx.baselineTodayEmailCount).toBe(0);
       expect(mockCall).toHaveBeenCalledTimes(3);
+    });
+
+    // An account that cannot read Gmail (authorized for calendar only, or read-only
+    // without the Gmail scope) fails both count reads every time. Reading them again on
+    // every tool call spent two Google calls per call for the whole session.
+    it.each([
+      ['the calendar read succeeds', true],
+      ['every read fails', false],
+    ])('reads counts that always fail at most once per refresh interval when %s', async (_label, calendarOk) => {
+      mockCall.mockImplementation(async (_service, method) => {
+        if (method === 'events.list' && calendarOk) return { items: [] };
+        throw new Error('Request had insufficient authentication scopes.');
+      });
+
+      // Three intervals of tool calls, driven as the dispatcher drives them.
+      const calls = 3 * REFRESH_EPOCH_INTERVAL;
+      for (let epoch = 1; epoch <= calls; epoch++) {
+        await tracker.ensureBaseline('cal@test.com', epoch);
+        tracker.refresh('cal@test.com', epoch);
+        const ctx = tracker.getContext('cal@test.com');
+        expect(ctx?.baselineUnreadCount ?? null).toBeNull();
+        expect(ctx?.currentUnreadCount ?? null).toBeNull();
+        expect(ctx?.baselineTodayEmailCount ?? null).toBeNull();
+        expect(ctx?.currentTodayEmailCount ?? null).toBeNull();
+      }
+      await new Promise(r => setTimeout(r, 0));
+
+      const reads = (method: string) => mockCall.mock.calls.filter(c => c[1] === method).length;
+      expect(reads('users.labels.get')).toBe(3);
+      expect(reads('users.messages.list')).toBe(3);
+    });
+
+    it('reads a count that failed again once the interval passes, and then keeps it', async () => {
+      mockCall
+        .mockRejectedValueOnce(new Error('backendError'))  // unread fails
+        .mockRejectedValueOnce(new Error('backendError'))  // today fails
+        .mockResolvedValueOnce({ items: [] });             // calendar ok
+      await tracker.ensureBaseline('user@test.com', 1);
+      expect(mockCall).toHaveBeenCalledTimes(3);
+
+      // Within the interval the failed counts are not read again, and stay unknown.
+      for (let epoch = 2; epoch < 1 + REFRESH_EPOCH_INTERVAL; epoch++) {
+        await tracker.ensureBaseline('user@test.com', epoch);
+        tracker.refresh('user@test.com', epoch);
+      }
+      expect(mockCall).toHaveBeenCalledTimes(3);
+      expect(tracker.getContext('user@test.com')!.baselineUnreadCount).toBeNull();
+      expect(tracker.getContext('user@test.com')!.currentTodayEmailCount).toBeNull();
+
+      mockCall
+        .mockResolvedValueOnce(unread(80000))
+        .mockResolvedValueOnce(today(30));
+      await tracker.ensureBaseline('user@test.com', 1 + REFRESH_EPOCH_INTERVAL);
+      tracker.refresh('user@test.com', 1 + REFRESH_EPOCH_INTERVAL);
+      await new Promise(r => setTimeout(r, 0));
+
+      expect(mockCall.mock.calls.slice(3).map(c => c[1])).toEqual(['users.labels.get', 'users.messages.list']);
+      const ctx = tracker.getContext('user@test.com')!;
+      expect(ctx.baselineUnreadCount).toBe(80000);
+      expect(ctx.currentUnreadCount).toBe(80000);
+      expect(ctx.baselineTodayEmailCount).toBe(30);
+      expect(ctx.currentTodayEmailCount).toBe(30);
+
+      // Captured: later calls within the next interval read nothing.
+      await tracker.ensureBaseline('user@test.com', 2 + REFRESH_EPOCH_INTERVAL);
+      tracker.refresh('user@test.com', 2 + REFRESH_EPOCH_INTERVAL);
+      expect(mockCall).toHaveBeenCalledTimes(5);
     });
 
     it('tracks accounts independently', async () => {
