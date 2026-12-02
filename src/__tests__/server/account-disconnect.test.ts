@@ -16,11 +16,22 @@ import * as path from 'node:path';
 vi.mock('../../google/client.js', () => ({
   call: vi.fn().mockResolvedValue({}),
 }));
+// The browser half of re-authentication. Everything else in oauth.js is real, so the
+// scopes this receives are the ones the handler worked out from the access level.
+vi.mock('../../accounts/oauth.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../accounts/oauth.js')>();
+  return { ...actual, runOAuthFlow: vi.fn() };
+});
 
 import { disconnectAccount, installRevocationHandling } from '../../server/account-disconnect.js';
 import { addAccount, listAccounts } from '../../accounts/registry.js';
-import { saveCredential, hasCredential } from '../../accounts/credentials.js';
+import { saveCredential, hasCredential, readCredential } from '../../accounts/credentials.js';
 import { getAccessToken, _clearCache } from '../../accounts/token-service.js';
+import { checkAccountStatus } from '../../accounts/auth.js';
+import { runOAuthFlow } from '../../accounts/oauth.js';
+import { accountAccess } from '../../factory/safety.js';
+import { handleAccounts } from '../../server/handlers/accounts.js';
+import { credentialPath, disconnectedRecordPath } from '../../executor/paths.js';
 import { getScratchpadManager } from '../../server/scratchpad/handler.js';
 import { getSessionTracker, sessionContext } from '../../server/session/index.js';
 
@@ -30,12 +41,17 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GONE = 'gone@example.com';
 const KEPT = 'kept@example.com';
 
-function credentialFor(refreshToken: string) {
+function credentialFor(refreshToken: string, access?: 'read' | 'readwrite', stillAllowWrites?: string[]) {
   return {
     type: 'authorized_user' as const,
     client_id: 'client-id',
     client_secret: 'client-secret',
     refresh_token: refreshToken,
+    scopes: access === 'read'
+      ? ['https://www.googleapis.com/auth/gmail.readonly']
+      : ['https://www.googleapis.com/auth/gmail.modify'],
+    ...(access ? { access } : {}),
+    ...(stillAllowWrites ? { stillAllowWrites } : {}),
   };
 }
 
@@ -227,7 +243,8 @@ describe('disconnectAccount', () => {
 });
 
 // Google answering a refresh with invalid_grant means the grant was revoked or expired on
-// Google's side. The server forgets the account's data but keeps it listed (ADR-205).
+// Google's side. The server forgets the account's data but keeps it listed, and keeps a
+// record of the access level it had, with no token in it (ADR-205).
 describe('invalid_grant from Google', () => {
   beforeEach(() => {
     installRevocationHandling();
@@ -239,7 +256,7 @@ describe('invalid_grant from Google', () => {
     tokenAnswer = invalidGrant;
   }
 
-  it('deletes the dead credential and keeps the registry entry', async () => {
+  it('replaces the dead credential with a record of its access level and keeps the registry entry', async () => {
     await twoConnectedAccounts();
     googleRevokes();
 
@@ -250,6 +267,37 @@ describe('invalid_grant from Google', () => {
       { email: GONE, hasCredential: false },
       { email: KEPT, hasCredential: true },
     ]);
+  });
+
+  it('keeps the access level, the writable services and the granted scopes, and no token or secret', async () => {
+    await addAccount(GONE, 'personal');
+    await saveCredential(GONE, credentialFor('refresh-gone', 'read', ['meet']));
+    googleRevokes();
+
+    await expect(getAccessToken(GONE)).rejects.toThrow();
+
+    const raw = await fs.readFile(disconnectedRecordPath(GONE), 'utf-8');
+    expect(raw).not.toContain('refresh-gone');
+    expect(raw).not.toContain('client-secret');
+    const record = JSON.parse(raw);
+    expect(record).toMatchObject({
+      type: 'disconnected',
+      access: 'read',
+      stillAllowWrites: ['meet'],
+      scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+    });
+    expect(Object.keys(record).sort()).toEqual(['access', 'disconnectedAt', 'scopes', 'stillAllowWrites', 'type']);
+  });
+
+  it('records a credential with no access field as full access', async () => {
+    // Credentials written before ADR-202 lack the field and are read/write.
+    await addAccount(GONE, 'personal');
+    await saveCredential(GONE, credentialFor('refresh-gone'));
+    googleRevokes();
+
+    await expect(getAccessToken(GONE)).rejects.toThrow();
+
+    expect(JSON.parse(await fs.readFile(disconnectedRecordPath(GONE), 'utf-8')).access).toBe('readwrite');
   });
 
   it('clears the in-memory state held for the account', async () => {
@@ -264,7 +312,7 @@ describe('invalid_grant from Google', () => {
     expect(getSessionTracker().getContext(KEPT)).toBeDefined();
   });
 
-  it('does not delete a credential that a re-authentication replaced meanwhile', async () => {
+  it('does not touch a credential that a re-authentication replaced meanwhile', async () => {
     await twoConnectedAccounts();
     _clearCache();
     // Google refuses the old token while a new one has just been saved.
@@ -276,6 +324,8 @@ describe('invalid_grant from Google', () => {
     await expect(getAccessToken(GONE)).rejects.toThrow();
 
     expect(await hasCredential(GONE)).toBe(true);
+    expect((await readCredential(GONE)).refresh_token).toBe('refresh-new');
+    await expect(fs.access(disconnectedRecordPath(GONE))).rejects.toThrow();
   });
 
   it('then tells a call for the account to re-authenticate it', async () => {
@@ -284,5 +334,224 @@ describe('invalid_grant from Google', () => {
     await expect(getAccessToken(GONE)).rejects.toThrow();
 
     await expect(getAccessToken(GONE)).rejects.toThrow(/No stored credential for gone@example\.com.*manage_accounts/);
+  });
+});
+
+/** An account Google disconnected: registered, with only the record of its access level. */
+async function disconnectedReadOnlyAccount(email = GONE): Promise<void> {
+  installRevocationHandling();
+  await addAccount(email, 'personal');
+  await saveCredential(email, credentialFor('refresh-old', 'read'));
+  _clearCache();
+  tokenAnswer = invalidGrant;
+  await expect(getAccessToken(email)).rejects.toThrow(/revoked or has expired/);
+  tokenAnswer = granted;
+}
+
+// Nothing that reads the credential may take the record for one.
+describe('readers of a disconnected account', () => {
+  it('finds no credential to read', async () => {
+    await disconnectedReadOnlyAccount();
+
+    expect(await hasCredential(GONE)).toBe(false);
+    await expect(readCredential(GONE)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('gets no token, and is told to authenticate', async () => {
+    await disconnectedReadOnlyAccount();
+
+    await expect(getAccessToken(GONE)).rejects.toThrow(/No stored credential for gone@example\.com.*authenticate/);
+    expect(requests.filter(r => r.url === TOKEN_URL)).toHaveLength(1);
+  });
+
+  it('is not enforced from the record by the access policy, as for an account with no credential', async () => {
+    await disconnectedReadOnlyAccount();
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+    const result = await accountAccess.evaluate(
+      [], { operation: 'create', params: {}, account: GONE },
+      'gmail', { service: 'gmail', googleService: 'gmail', resource: 'users.labels.create', type: 'action' },
+    );
+
+    stderr.mockRestore();
+    expect(result.action).toBe('allow');
+  });
+
+  it('reports no credential in status, with the access level it had', async () => {
+    await disconnectedReadOnlyAccount();
+
+    const status = await checkAccountStatus(GONE);
+
+    expect(status).toMatchObject({ hasCredential: false, hasRefreshToken: false, tokenValid: false, scopes: [] });
+    expect(status.disconnected).toMatchObject({
+      access: 'read', stillAllowWrites: [], scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+    });
+  });
+
+  it('lists the account as needing re-authentication, with the access level it had', async () => {
+    await disconnectedReadOnlyAccount();
+
+    const [account] = await listAccounts();
+
+    expect(account).toMatchObject({ email: GONE, hasCredential: false, disconnected: { access: 'read' } });
+  });
+});
+
+describe('manage_accounts on a disconnected account', () => {
+  const originalEnv = { ...process.env };
+  const mockFlow = vi.mocked(runOAuthFlow);
+
+  beforeEach(() => {
+    process.env.GOOGLE_CLIENT_ID = 'client-id';
+    process.env.GOOGLE_CLIENT_SECRET = 'client-secret';
+    mockFlow.mockReset();
+    mockFlow.mockImplementation(async (_id, _secret, scopes) => ({
+      email: GONE, accessToken: 'access-new', refreshToken: 'refresh-new', expiresIn: 3600, scopes,
+    }));
+  });
+
+  afterEach(() => {
+    process.env.GOOGLE_CLIENT_ID = originalEnv.GOOGLE_CLIENT_ID;
+    process.env.GOOGLE_CLIENT_SECRET = originalEnv.GOOGLE_CLIENT_SECRET;
+  });
+
+  /** The scopes the browser step was asked for, on its only call. */
+  function requestedScopes(): string[] {
+    expect(mockFlow).toHaveBeenCalledTimes(1);
+    return mockFlow.mock.calls[0][2];
+  }
+
+  const isWriteScope = (s: string) => /gmail\.modify|\/auth\/drive$|\/auth\/calendar$|\/auth\/spreadsheets$/.test(s);
+
+  it('status says it needs re-authentication and that it was read-only', async () => {
+    await disconnectedReadOnlyAccount();
+
+    const result = await handleAccounts({ operation: 'status', email: GONE });
+
+    expect(result.text).toContain('needs re-authentication');
+    expect(result.text).toContain('read-only');
+    expect(result.text).toContain(`"email":"${GONE}"`);
+    expect(result.text).toContain('gmail.readonly');
+    expect(result.refs).toMatchObject({ hasCredential: false, needsAuthentication: true, previousAccess: 'read' });
+  });
+
+  it('list says it needs re-authentication and that it was read-only', async () => {
+    await disconnectedReadOnlyAccount();
+    await addAccount(KEPT, 'work');
+    await saveCredential(KEPT, credentialFor('refresh-kept'));
+
+    const result = await handleAccounts({ operation: 'list' });
+    const line = (email: string) => result.text.split('\n').find(l => l.includes(email)) ?? '';
+
+    expect(line(GONE)).toContain('needs re-authentication');
+    expect(line(GONE)).toContain('read-only');
+    expect(line(KEPT)).not.toContain('re-authentication');
+    expect(result.refs.needsAuthentication).toEqual([GONE]);
+  });
+
+  it('authenticate without access asks for read-only scopes again', async () => {
+    await disconnectedReadOnlyAccount();
+
+    const result = await handleAccounts({ operation: 'authenticate', email: GONE });
+
+    const scopes = requestedScopes();
+    expect(scopes).toContain('https://www.googleapis.com/auth/gmail.readonly');
+    expect(scopes.filter(isWriteScope)).toEqual([]);
+    expect(result.text).toContain('read-only');
+    expect(result.refs).toMatchObject({ access: 'read', accessFrom: 'stored' });
+  });
+
+  it('scopes without access asks for read-only scopes again', async () => {
+    await disconnectedReadOnlyAccount();
+
+    await handleAccounts({ operation: 'scopes', email: GONE, services: 'gmail,drive' });
+
+    const scopes = requestedScopes();
+    expect(scopes).toContain('https://www.googleapis.com/auth/drive.readonly');
+    expect(scopes.filter(isWriteScope)).toEqual([]);
+  });
+
+  it('an explicit access overrides the stored level', async () => {
+    await disconnectedReadOnlyAccount();
+
+    const result = await handleAccounts({ operation: 'authenticate', email: GONE, access: 'readwrite' });
+
+    expect(requestedScopes()).toContain('https://www.googleapis.com/auth/gmail.modify');
+    expect(result.refs).toMatchObject({ access: 'readwrite', accessFrom: 'requested' });
+  });
+
+  it('with nothing stored for the account, defaults to full access', async () => {
+    const result = await handleAccounts({ operation: 'authenticate', email: 'new@example.com' });
+
+    expect(requestedScopes()).toContain('https://www.googleapis.com/auth/gmail.modify');
+    expect(result.refs).toMatchObject({ access: 'readwrite', accessFrom: 'default' });
+  });
+
+  it('takes the level from a live credential too', async () => {
+    await addAccount(GONE, 'personal');
+    await saveCredential(GONE, credentialFor('refresh-old', 'read'));
+
+    await handleAccounts({ operation: 'scopes', email: GONE, services: 'gmail' });
+
+    expect(requestedScopes().filter(isWriteScope)).toEqual([]);
+  });
+
+  it('a stored read level with services that stayed writable still asks for confirmation first', async () => {
+    installRevocationHandling();
+    await addAccount(GONE, 'personal');
+    await saveCredential(GONE, credentialFor('refresh-old', 'read', ['meet']));
+    _clearCache();
+    tokenAnswer = invalidGrant;
+    await expect(getAccessToken(GONE)).rejects.toThrow();
+    // Every real service has a read-only scope today; pretend gmail does not.
+    const oauth = await vi.importActual<typeof import('../../accounts/oauth.js')>('../../accounts/oauth.js');
+    const readonlyGmail = oauth.SERVICE_SCOPE_MAP_READONLY.gmail;
+    delete oauth.SERVICE_SCOPE_MAP_READONLY.gmail;
+    try {
+      const result = await handleAccounts({ operation: 'authenticate', email: GONE, services: 'gmail' });
+
+      expect(mockFlow).not.toHaveBeenCalled();
+      expect(result.refs).toMatchObject({ status: 'needs-confirmation', stillAllowWrites: ['gmail'] });
+      expect(result.text).toContain(`"email":"${GONE}"`);
+    } finally {
+      oauth.SERVICE_SCOPE_MAP_READONLY.gmail = readonlyGmail;
+    }
+  });
+
+  it('a successful re-authentication replaces the record with a credential', async () => {
+    await disconnectedReadOnlyAccount();
+
+    const result = await handleAccounts({ operation: 'authenticate', email: GONE });
+
+    expect(result.refs.status).toBe('success');
+    const credential = await readCredential(GONE);
+    expect(credential).toMatchObject({ refresh_token: 'refresh-new', access: 'read' });
+    await expect(fs.access(disconnectedRecordPath(GONE))).rejects.toThrow();
+    expect((await listAccounts())[0]).toMatchObject({ email: GONE, hasCredential: true });
+    expect((await listAccounts())[0].disconnected).toBeUndefined();
+  });
+
+  it('remove deletes the record, so nothing is left', async () => {
+    await disconnectedReadOnlyAccount();
+
+    const result = await handleAccounts({ operation: 'remove', email: GONE });
+
+    expect(result.text).toContain('Account removed');
+    expect(result.text).toContain('stored access level');
+    await expect(fs.access(disconnectedRecordPath(GONE))).rejects.toThrow();
+    await expect(fs.access(credentialPath(GONE))).rejects.toThrow();
+    expect(await listAccounts()).toEqual([]);
+    // There was no token left to revoke.
+    expect(requests.filter(r => r.url === REVOKE_URL)).toHaveLength(0);
+  });
+
+  it('remove deletes a record whose registry entry is already gone', async () => {
+    await disconnectedReadOnlyAccount('orphan@example.com');
+    const { unregisterAccount } = await import('../../accounts/registry.js');
+    await unregisterAccount('orphan@example.com');
+
+    await handleAccounts({ operation: 'remove', email: 'orphan@example.com' });
+
+    await expect(fs.access(disconnectedRecordPath('orphan@example.com'))).rejects.toThrow();
   });
 });

@@ -1,4 +1,6 @@
-import { readCredential, saveCredential, hasCredential } from './credentials.js';
+import {
+  readCredential, saveCredential, hasCredential, readDisconnectedRecord, removeDisconnectedRecord,
+} from './credentials.js';
 import { credentialPath } from '../executor/paths.js';
 import { runOAuthFlow, scopesForServices, ALL_SERVICES } from './oauth.js';
 import type { AccessLevel } from './oauth.js';
@@ -32,6 +34,23 @@ export interface AccountStatus {
   access: AccessLevel;
   /** Services that can still write despite `access: 'read'`. Empty for full access. */
   stillAllowWrites: string[];
+  /**
+   * Present when Google refused the account's token and the server kept only a record of
+   * what it had (ADR-205). Describes the past: nothing here grants access now.
+   */
+  disconnected?: {
+    access: AccessLevel;
+    stillAllowWrites: string[];
+    scopes: string[];
+    since: string;
+  };
+}
+
+/** The access level an account holds or last held, and where that came from. */
+export interface StoredAccess {
+  access: AccessLevel;
+  stillAllowWrites: string[];
+  from: 'credential' | 'disconnected';
 }
 
 /**
@@ -59,16 +78,42 @@ export async function authenticateAccount(
 /**
  * Re-authenticate with a specific set of services.
  * Used by the `scopes` operation as an escape hatch.
+ *
+ * `access` has no default: the caller works it out from what it was asked for and what
+ * the account had (storedAccess), and a default here would quietly undo that.
  */
 export async function reauthWithServices(
   clientId: string,
   clientSecret: string,
   services: string,
-  access: AccessLevel = 'readwrite',
+  access: AccessLevel,
 ): Promise<AuthResult> {
   const { scopes, stillAllowWrites } = scopesForServices(services, access);
   const result = await runOAuth(clientId, clientSecret, scopes, access, stillAllowWrites);
   return { ...result, access, stillAllowWrites };
+}
+
+/**
+ * The access level stored for an account: from its credential, or, when Google refused
+ * the credential's token, from the record kept in its place. Undefined when neither
+ * exists or the credential cannot be read.
+ *
+ * Re-authentication defaults to this, so an account authorized read-only is asked for
+ * read-only again rather than for the 'readwrite' default (ADR-205).
+ */
+export async function storedAccess(email: string): Promise<StoredAccess | undefined> {
+  if (await hasCredential(email)) {
+    try {
+      const cred = await readCredential(email);
+      // Absent means read/write — see AuthorizedUserCredential.access.
+      return { access: cred.access ?? 'readwrite', stillAllowWrites: cred.stillAllowWrites ?? [], from: 'credential' };
+    } catch {
+      return undefined;
+    }
+  }
+  const record = await readDisconnectedRecord(email);
+  if (!record) return undefined;
+  return { access: record.access, stillAllowWrites: record.stillAllowWrites, from: 'disconnected' };
 }
 
 /**
@@ -79,6 +124,7 @@ export async function reauthWithServices(
 export async function checkAccountStatus(email: string): Promise<AccountStatus> {
   const hasCred = await hasCredential(email);
   if (!hasCred) {
+    const record = await readDisconnectedRecord(email);
     return {
       email,
       tokenValid: false,
@@ -88,6 +134,14 @@ export async function checkAccountStatus(email: string): Promise<AccountStatus> 
       hasRefreshToken: false,
       access: 'readwrite',
       stillAllowWrites: [],
+      ...(record ? {
+        disconnected: {
+          access: record.access,
+          stillAllowWrites: record.stillAllowWrites,
+          scopes: record.scopes,
+          since: record.disconnectedAt,
+        },
+      } : {}),
     };
   }
 
@@ -151,6 +205,17 @@ async function runOAuth(
     });
 
     invalidateToken(result.email);
+
+    // The new credential supersedes any record kept when Google refused the last token.
+    // If deleting it fails, the credential still wins wherever both are read.
+    try {
+      await removeDisconnectedRecord(result.email);
+    } catch (err) {
+      process.stderr.write(
+        `[google-workspace-mcp] could not delete the disconnected record for ${result.email}: ` +
+        `${(err as NodeJS.ErrnoException).code ?? 'unknown error'}\n`,
+      );
+    }
 
     return {
       status: 'success',

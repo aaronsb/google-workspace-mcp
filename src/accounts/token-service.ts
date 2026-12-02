@@ -1,4 +1,4 @@
-import { readCredential, removeCredentialIfRefreshToken, type AuthorizedUserCredential } from './credentials.js';
+import { readCredential, replaceCredentialWithDisconnectedRecord, type AuthorizedUserCredential } from './credentials.js';
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const EXPIRY_BUFFER = 60_000; // refresh 1 minute before expiry
@@ -23,7 +23,8 @@ const generations = new Map<string, number>();
 
 /**
  * Called when Google refuses a refresh token with invalid_grant, after the token service
- * has dropped the cached token and deleted the dead credential. The server installs one
+ * has dropped the cached token and replaced the dead credential with a record of its
+ * access level. The server installs one
  * that clears the rest of its in-memory state for the account.
  */
 type RevocationHandler = (email: string) => void;
@@ -93,8 +94,10 @@ async function refreshAccessToken(email: string): Promise<string> {
       await forgetRevokedGrant(email, credential.refresh_token);
       throw new TokenRefreshError(
         `Google reports that access for ${email} has been revoked or has expired. ` +
-        `The server deleted its stored credential and cleared what it held in memory for this account; ` +
-        `the account stays listed. Re-authenticate with manage_accounts → authenticate.`,
+        `The server deleted its stored token and cleared what it held in memory for this account; ` +
+        `the account stays listed, and its access level is kept. ` +
+        `Re-authenticate with manage_accounts {"operation":"authenticate","email":"${email}"}, ` +
+        `which asks for the same access level again.`,
         email,
         googleError,
       );
@@ -140,9 +143,10 @@ async function readStoredCredential(email: string): Promise<AuthorizedUserCreden
 
 /**
  * Google refused the refresh token: the grant was revoked on Google's side or expired.
- * Treat it as a disconnect: drop the cached token, delete the credential that holds the
- * dead token, and let the server clear the rest. The registry entry stays, so the account
- * shows as needing re-authentication.
+ * Treat it as a disconnect: drop the cached token, replace the credential that holds the
+ * dead token with a record of its access level and no token, and let the server clear
+ * the rest. The registry entry stays, so the account shows as needing re-authentication,
+ * and re-authentication asks for the level it had.
  *
  * References:
  * - ADR-205, decision 2: invalid_grant means Google disconnected the account.
@@ -150,10 +154,11 @@ async function readStoredCredential(email: string): Promise<AuthorizedUserCreden
 async function forgetRevokedGrant(email: string, refreshToken: string): Promise<void> {
   invalidateToken(email);
   try {
-    await removeCredentialIfRefreshToken(email, refreshToken);
+    await replaceCredentialWithDisconnectedRecord(email, refreshToken);
   } catch (err) {
+    // Only file-system errors reach here, and they name the path, not the contents.
     process.stderr.write(
-      `[google-workspace-mcp] could not delete the revoked credential for ${email}: ` +
+      `[google-workspace-mcp] could not replace the revoked credential for ${email}: ` +
       `${err instanceof Error ? err.message : String(err)}\n`,
     );
   }

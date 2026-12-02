@@ -26,14 +26,14 @@ const handCodedSchemas: ToolSchema[] = [
           enum: ['list', 'authenticate', 'remove', 'status', 'refresh', 'scopes', 'capabilities'],
           description: 'list: show all accounts | authenticate: add new account (opens browser) | remove: revoke access at Google and delete everything this server holds for the account | status: check token validity and scopes | refresh: renew credentials | scopes: re-auth with different services | capabilities: show available services, safety policies, and workspace status',
         },
-        email: { type: 'string', description: 'Required for remove, status, refresh, scopes' },
+        email: { type: 'string', description: 'Required for remove, status, refresh, scopes. For authenticate, optional: the account being reconnected, so it is asked for the access level it had' },
         category: { type: 'string', enum: ['personal', 'work', 'other'], description: 'For authenticate (default: personal)' },
         description: { type: 'string', description: 'For authenticate — optional label' },
         services: { type: 'string', description: 'For scopes (required) and authenticate (optional, default: all services) — comma-separated service names (e.g. gmail,drive,calendar,sheets)' },
         access: {
           type: 'string',
           enum: ['read', 'readwrite'],
-          description: "How much this account may do. 'readwrite' (default) is full access. 'read' asks Google for read-only permissions instead, so the account can look things up but cannot send, edit or delete. Some services have no read-only option — you will be told which before the browser opens, and nothing is authorized until you confirm.",
+          description: "How much this account may do. 'readwrite' is full access, and the default for an account the server has no record of; for a known account (email given) the default is the level it already has or had. 'read' asks Google for read-only permissions instead, so the account can look things up but cannot send, edit or delete. Some services have no read-only option — you will be told which before the browser opens, and nothing is authorized until you confirm.",
         },
         confirmWriteAccess: {
           type: 'boolean',

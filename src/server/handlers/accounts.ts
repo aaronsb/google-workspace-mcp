@@ -1,5 +1,5 @@
-import { listAccounts, authenticateAndAddAccount, type Account } from '../../accounts/registry.js';
-import { checkAccountStatus, reauthWithServices, type AccountStatus } from '../../accounts/auth.js';
+import { listAccounts, authenticateAndAddAccount, type ListedAccount } from '../../accounts/registry.js';
+import { checkAccountStatus, reauthWithServices, storedAccess, type AccountStatus } from '../../accounts/auth.js';
 import { scopesForServices, ALL_SERVICES, GOOGLE_PERMISSIONS_URL, type AccessLevel } from '../../accounts/oauth.js';
 import { getAccessToken, invalidateToken } from '../../accounts/token-service.js';
 import { disconnectAccount, type DisconnectResult } from '../account-disconnect.js';
@@ -10,17 +10,30 @@ import { checkWorkspaceStatus } from '../../executor/workspace.js';
 import { VERSION } from '../../version.js';
 import type { HandlerResponse } from '../handler.js';
 
-interface EnrichedAccount extends Account {
-  hasCredential: boolean;
+/** 'read-only' or 'full access', as said to a person. */
+function accessWords(access: AccessLevel): string {
+  return access === 'read' ? 'read-only' : 'full access';
 }
 
-function formatAccountList(accounts: EnrichedAccount[]): { text: string; refs: Record<string, unknown> } {
+/** The call that reconnects an account at the level it had. */
+function reauthenticateCall(email: string): string {
+  return `manage_accounts {"operation":"authenticate","email":"${email}"}`;
+}
+
+function formatAccountList(accounts: ListedAccount[]): { text: string; refs: Record<string, unknown> } {
   // An account without a credential was never finished, was cleaned up by hand, or was
-  // revoked on Google's side (the server deletes the credential on invalid_grant).
+  // revoked on Google's side. In the last case the server kept the access level it had
+  // (ADR-205), and re-authenticating with its email asks for that level again.
   const lines = accounts.map(a => {
     const cred = a.hasCredential ? '[x]' : '[ ]';
     const desc = a.description ? ` — ${a.description}` : '';
-    const auth = a.hasCredential ? '' : ' — not authenticated; reconnect with manage_accounts authenticate';
+    let auth = '';
+    if (a.disconnected) {
+      auth = ` — needs re-authentication: Google refused its token (it had ${accessWords(a.disconnected.access)}); ` +
+        `reconnect with ${reauthenticateCall(a.email)}`;
+    } else if (!a.hasCredential) {
+      auth = ' — not authenticated; reconnect with manage_accounts authenticate';
+    }
     return `${cred} ${a.email} (${a.category})${desc}${auth}`;
   });
 
@@ -37,6 +50,36 @@ function formatAccountList(accounts: EnrichedAccount[]): { text: string; refs: R
 
 function formatStatus(status: AccountStatus): { text: string; refs: Record<string, unknown> } {
   // No credential means no access at all, so none of the lines below would be true.
+  // What it had is still worth saying: re-authenticating asks for it again.
+  if (!status.hasCredential && status.disconnected) {
+    const had = status.disconnected;
+    const level = had.access === 'read'
+      ? (had.stillAllowWrites.length
+        ? `read-only, except ${had.stillAllowWrites.join(', ')}, which had no read-only option`
+        : 'read-only')
+      : 'full access';
+    const scopeList = had.scopes.length > 0
+      ? had.scopes.map(s => `- ${s.replace('https://www.googleapis.com/auth/', '')}`).join('\n')
+      : '(none recorded)';
+    return {
+      text: [
+        `## Account Status: ${status.email}`,
+        '',
+        '[ ] This account needs re-authentication — Google refused this account\'s token: it was revoked, or it expired ' +
+        '(an OAuth app in Google\'s Testing mode gets tokens that expire after seven days). ' +
+        'The server holds no token for it.',
+        `It had **${level}**. ${reauthenticateCall(status.email)} asks for the same again; ` +
+        'pass `access` to choose differently.',
+        `**Scopes it had (${had.scopes.length}):**`,
+        scopeList,
+      ].join('\n'),
+      refs: {
+        email: status.email, tokenValid: false, hasCredential: false, needsAuthentication: true,
+        previousAccess: had.access, previousStillAllowWrites: had.stillAllowWrites,
+        ...(had.since ? { disconnectedAt: had.since } : {}),
+      },
+    };
+  }
   if (!status.hasCredential) {
     return {
       text: [
@@ -99,6 +142,7 @@ function formatRemoval(result: DisconnectResult): string {
 
   const cleared: string[] = [];
   if (result.removedCredential) cleared.push('stored credential');
+  if (result.removedDisconnectedRecord) cleared.push('stored access level');
   if (result.removedRegistryEntry) cleared.push('account registry entry');
   cleared.push('cached access token');
   if (result.discardedScratchpads > 0) {
@@ -126,8 +170,9 @@ function formatRemoval(result: DisconnectResult): string {
  * claiming read. Asking for read and silently receiving write is the one thing this
  * feature exists to prevent.
  */
-function requestedAccess(params: Record<string, unknown>): AccessLevel {
-  const raw = params.access ?? 'readwrite';
+function requestedAccess(params: Record<string, unknown>): AccessLevel | undefined {
+  const raw = params.access;
+  if (raw === undefined) return undefined;
   if (raw !== 'read' && raw !== 'readwrite') {
     throw new Error(
       `access must be 'read' or 'readwrite', got '${String(raw)}'. ` +
@@ -135,6 +180,37 @@ function requestedAccess(params: Record<string, unknown>): AccessLevel {
     );
   }
   return raw;
+}
+
+/** The access level to ask for, and why. */
+interface ResolvedAccess {
+  access: AccessLevel;
+  /** requested: the caller named it. stored: the account's credential or record had it. default: neither. */
+  from: 'requested' | 'stored' | 'default';
+}
+
+/**
+ * The access level a (re-)authentication asks for: the one the caller named; else the
+ * one stored for the account, from its credential or from the record kept after Google
+ * refused its token; else 'readwrite', as before ADR-202.
+ *
+ * Without the stored level, a read-only account whose token expired (weekly, for an
+ * OAuth app in Google's Testing mode) came back with full access the first time an agent
+ * re-authenticated it without naming a level (ADR-205).
+ */
+async function resolveAccess(params: Record<string, unknown>, email: string | undefined): Promise<ResolvedAccess> {
+  const requested = requestedAccess(params);
+  if (requested) return { access: requested, from: 'requested' };
+  const stored = email ? await storedAccess(email) : undefined;
+  if (stored) return { access: stored.access, from: 'stored' };
+  return { access: 'readwrite', from: 'default' };
+}
+
+/** Says where the access level came from, when the caller did not name it. */
+function accessNote(resolved: ResolvedAccess): string {
+  return resolved.from === 'stored'
+    ? ' — the level this account had before; pass `access` to choose differently'
+    : '';
 }
 
 /**
@@ -182,7 +258,7 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
   switch (operation) {
     case 'list': {
       process.stderr.write(`[google-workspace-mcp] accounts.list: reading accounts file\n`);
-      const accounts = await listAccounts() as EnrichedAccount[];
+      const accounts = await listAccounts();
       process.stderr.write(`[google-workspace-mcp] accounts.list: found ${accounts.length} accounts\n`);
       if (accounts.length === 0) {
         return {
@@ -208,7 +284,14 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
       }
       const category = (params.category as string) || 'personal';
       const description = params.description as string | undefined;
-      const access = requestedAccess(params);
+      // Optional: the account being reconnected. Only used to find the access level it
+      // had; which account is authorized is decided in the browser.
+      if (params.email !== undefined && typeof params.email !== 'string') {
+        throw new Error(`email must be a string, got ${typeof params.email}`);
+      }
+      const email = (params.email as string | undefined)?.trim() || undefined;
+      const resolved = await resolveAccess(params, email);
+      const access = resolved.access;
       // Optional: narrow the first grant to named services (same format as `scopes`).
       // Absent means every service, exactly as before — the argument is only passed
       // through when a caller actually supplied it. A supplied value that names nothing
@@ -233,7 +316,7 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
       const warning = writeAccessWarning(
         scopesForServices(services ?? ALL_SERVICES, access).stillAllowWrites,
         params,
-        `manage_accounts {"operation":"authenticate",${services ? `"services":"${services}",` : ''}"access":"read","confirmWriteAccess":true}`,
+        `manage_accounts {"operation":"authenticate",${email ? `"email":"${email}",` : ''}${services ? `"services":"${services}",` : ''}"access":"read","confirmWriteAccess":true}`,
         true,
       );
       if (warning) return warning;
@@ -248,14 +331,20 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
       const grantNote = result.stillAllowWrites?.length
         ? `\n\n> Read-only was requested. ${result.stillAllowWrites.join(', ')} had no read-only option and can still be changed by this account.`
         : '';
+      // The level was chosen for `email`, but the person may have signed in as another
+      // account in the browser. Say so rather than let it pass unnoticed.
+      const otherAccount = result.status === 'success' && email && result.account
+        && result.account.toLowerCase() !== email.toLowerCase()
+        ? `\n\n> Signed in as ${result.account}, not ${email}. The access level was chosen for ${email}.`
+        : '';
       const statusText = result.status === 'success'
-        ? `Account authenticated: **${result.account}** (${access === 'read' ? 'read-only' : 'full access'})${grantNote}`
+        ? `Account authenticated: **${result.account}** (${accessWords(access)}${accessNote(resolved)})${grantNote}${otherAccount}`
         : `Authentication failed: ${result.error}`;
       return {
         text: statusText + nextSteps('accounts', 'authenticate'),
         refs: {
           status: result.status, account: result.account, email: result.account,
-          access, stillAllowWrites: result.stillAllowWrites ?? [],
+          access, accessFrom: resolved.from, stillAllowWrites: result.stillAllowWrites ?? [],
         },
       };
     }
@@ -308,7 +397,8 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
       if (!clientId || !clientSecret) {
         throw new Error('GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables are required');
       }
-      const access = requestedAccess(params);
+      const resolved = await resolveAccess(params, email);
+      const access = resolved.access;
 
       // Same gate as authenticate — say it before the browser opens, not after.
       const warning = writeAccessWarning(
@@ -324,13 +414,13 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
         ? `\n\n> Read-only was requested. ${result.stillAllowWrites.join(', ')} had no read-only option and can still be changed by this account.`
         : '';
       const statusText = result.status === 'success'
-        ? `Scopes updated for **${result.account}**: ${services} (${access === 'read' ? 'read-only' : 'full access'})${grantNote}`
+        ? `Scopes updated for **${result.account}**: ${services} (${accessWords(access)}${accessNote(resolved)})${grantNote}`
         : `Scope update failed: ${result.error}`;
       return {
         text: statusText + nextSteps('accounts', 'scopes', { email }),
         refs: {
           status: result.status, email: result.account, services,
-          access, stillAllowWrites: result.stillAllowWrites ?? [],
+          access, accessFrom: resolved.from, stillAllowWrites: result.stillAllowWrites ?? [],
         },
       };
     }

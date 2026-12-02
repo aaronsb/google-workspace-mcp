@@ -88,6 +88,7 @@ describe('handleAccounts', () => {
       email: 'a@test.com',
       removedRegistryEntry: true,
       removedCredential: true,
+      removedDisconnectedRecord: false,
       discardedScratchpads: 2,
     };
 

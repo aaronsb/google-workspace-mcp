@@ -9,7 +9,9 @@
  * - ADR-205: what removal and a revocation from Google's side clear, and in what order.
  */
 
-import { hasCredential, readCredential, removeCredential } from '../accounts/credentials.js';
+import {
+  hasCredential, readCredential, removeCredential, readDisconnectedRecord, removeDisconnectedRecord,
+} from '../accounts/credentials.js';
 import { unregisterAccount } from '../accounts/registry.js';
 import { revokeToken, type RevocationResult } from '../accounts/oauth.js';
 import { invalidateToken, setRevocationHandler } from '../accounts/token-service.js';
@@ -23,6 +25,11 @@ export interface DisconnectResult {
   removedRegistryEntry: boolean;
   /** Whether a credential file existed and was deleted. */
   removedCredential: boolean;
+  /**
+   * Whether the record of the access level, kept after Google refused the account's
+   * token, existed and was deleted.
+   */
+  removedDisconnectedRecord: boolean;
   /** Scratchpads discarded because their live binding named the account. */
   discardedScratchpads: number;
 }
@@ -42,36 +49,43 @@ export function forgetAccountState(email: string): { discardedScratchpads: numbe
 
 /**
  * Have the token service clear this state when Google refuses an account's refresh
- * token. The token service deletes the dead credential itself; the registry entry stays.
+ * token. The token service replaces the dead credential with a record of its access
+ * level itself; the registry entry stays.
  */
 export function installRevocationHandling(): void {
   setRevocationHandler(email => { forgetAccountState(email); });
 }
 
 /**
- * Remove an account: revoke its refresh token at Google, then delete its registry entry
- * and credential file and clear its in-memory state.
+ * Remove an account: revoke its refresh token at Google, then delete its registry entry,
+ * its credential file or the record of its access level, and clear its in-memory state.
  *
  * The local steps run whatever Google answers, so an unreachable Google or a token it
  * already considers dead never leaves data behind. The result says whether revocation
- * went through. Throws only when the server holds neither a registry entry nor a
- * credential for the address.
+ * went through. Throws only when the server holds none of a registry entry, a credential
+ * and a record for the address.
  */
 export async function disconnectAccount(email: string): Promise<DisconnectResult> {
   const revocation = await revokeStoredGrant(email);
   const removedRegistryEntry = await unregisterAccount(email);
   const removedCredential = await removeCredential(email);
+  const removedDisconnectedRecord = await removeDisconnectedRecord(email);
   const { discardedScratchpads } = forgetAccountState(email);
 
-  if (!removedRegistryEntry && !removedCredential) {
+  if (!removedRegistryEntry && !removedCredential && !removedDisconnectedRecord) {
     throw new Error(`Account ${email} not found`);
   }
 
-  return { email, revocation, removedRegistryEntry, removedCredential, discardedScratchpads };
+  return {
+    email, revocation, removedRegistryEntry, removedCredential, removedDisconnectedRecord, discardedScratchpads,
+  };
 }
 
 async function revokeStoredGrant(email: string): Promise<RevocationResult> {
   if (!await hasCredential(email)) {
+    if (await readDisconnectedRecord(email)) {
+      return { revoked: false, reason: 'Google had already refused this account\'s token, so there was none left to revoke' };
+    }
     return { revoked: false, reason: 'the server held no credential for this account' };
   }
   let refreshToken: string;

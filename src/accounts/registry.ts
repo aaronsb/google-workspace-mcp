@@ -1,6 +1,6 @@
 import * as fs from 'node:fs/promises';
 import { accountsFilePath, configDir } from '../executor/paths.js';
-import { hasCredential } from './credentials.js';
+import { hasCredential, readDisconnectedRecord } from './credentials.js';
 import type { AccessLevel } from './oauth.js';
 import { authenticateAccount, type AuthResult } from './auth.js';
 
@@ -29,14 +29,28 @@ async function writeAccounts(data: AccountsFile): Promise<void> {
   await fs.writeFile(accountsFilePath(), JSON.stringify(data, null, 2), { mode: 0o600 });
 }
 
-export async function listAccounts(): Promise<Array<Account & { hasCredential: boolean }>> {
+export interface ListedAccount extends Account {
+  hasCredential: boolean;
+  /**
+   * The access level the account had, when Google refused its token and the server kept
+   * only that record (ADR-205). Absent for an account with a credential.
+   */
+  disconnected?: { access: AccessLevel };
+}
+
+export async function listAccounts(): Promise<ListedAccount[]> {
   const { accounts } = await readAccounts();
   // Enrich with credential status
   const enriched = await Promise.all(
-    accounts.map(async (account) => ({
-      ...account,
-      hasCredential: await hasCredential(account.email),
-    })),
+    accounts.map(async (account): Promise<ListedAccount> => {
+      if (await hasCredential(account.email)) return { ...account, hasCredential: true };
+      const record = await readDisconnectedRecord(account.email);
+      return {
+        ...account,
+        hasCredential: false,
+        ...(record ? { disconnected: { access: record.access } } : {}),
+      };
+    }),
   );
   return enriched;
 }

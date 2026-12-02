@@ -27,6 +27,16 @@ export function credentialPath(email: string): string {
   return path.join(credentialsDir(), `${emailToSlug(email)}.json`);
 }
 
+/**
+ * Where an account's access level is kept after Google refused its refresh token
+ * (ADR-205). A separate file, not a marker inside the credential, so that nothing that
+ * reads a credential can mistake it for one: to every such reader the account simply has
+ * no credential.
+ */
+export function disconnectedRecordPath(email: string): string {
+  return path.join(credentialsDir(), 'disconnected', `${emailToSlug(email)}.json`);
+}
+
 export function accountsFilePath(): string {
   return path.join(configDir(), 'accounts.json');
 }
