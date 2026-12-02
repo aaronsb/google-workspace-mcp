@@ -29,7 +29,7 @@ async function writeAccounts(data: AccountsFile): Promise<void> {
   await fs.writeFile(accountsFilePath(), JSON.stringify(data, null, 2), { mode: 0o600 });
 }
 
-export async function listAccounts(): Promise<Account[]> {
+export async function listAccounts(): Promise<Array<Account & { hasCredential: boolean }>> {
   const { accounts } = await readAccounts();
   // Enrich with credential status
   const enriched = await Promise.all(

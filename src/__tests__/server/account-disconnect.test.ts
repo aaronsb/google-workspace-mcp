@@ -17,7 +17,7 @@ vi.mock('../../google/client.js', () => ({
   call: vi.fn().mockResolvedValue({}),
 }));
 
-import { disconnectAccount } from '../../server/account-disconnect.js';
+import { disconnectAccount, installRevocationHandling } from '../../server/account-disconnect.js';
 import { addAccount, listAccounts } from '../../accounts/registry.js';
 import { saveCredential, hasCredential } from '../../accounts/credentials.js';
 import { getAccessToken, _clearCache } from '../../accounts/token-service.js';
@@ -43,17 +43,23 @@ function credentialFor(refreshToken: string) {
 let requests: Array<{ url: string; body: string }>;
 /** What the revocation endpoint answers. */
 let revokeAnswer: () => Promise<Response>;
+/** What the token endpoint answers. */
+let tokenAnswer: () => Promise<Response>;
+
+const granted = () => Promise.resolve(new Response(
+  JSON.stringify({ access_token: `access-${requests.length}`, expires_in: 3600 }),
+  { status: 200 },
+));
+const invalidGrant = () => Promise.resolve(new Response(
+  JSON.stringify({ error: 'invalid_grant', error_description: 'Token has been expired or revoked.' }),
+  { status: 400 },
+));
 
 function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const url = String(input);
   const body = init?.body instanceof URLSearchParams ? init.body.toString() : String(init?.body ?? '');
   requests.push({ url, body });
-  if (url === TOKEN_URL) {
-    return Promise.resolve(new Response(
-      JSON.stringify({ access_token: `access-${requests.length}`, expires_in: 3600 }),
-      { status: 200 },
-    ));
-  }
+  if (url === TOKEN_URL) return tokenAnswer();
   if (url === REVOKE_URL) return revokeAnswer();
   return Promise.reject(new Error(`unexpected request to ${url}`));
 }
@@ -66,6 +72,7 @@ beforeEach(async () => {
   process.env.XDG_DATA_HOME = path.join(tmp, 'data');
   requests = [];
   revokeAnswer = () => Promise.resolve(new Response('', { status: 200 }));
+  tokenAnswer = granted;
   vi.stubGlobal('fetch', vi.fn(fakeFetch));
   _clearCache();
   getSessionTracker().reset();
@@ -216,5 +223,66 @@ describe('disconnectAccount', () => {
 
   it('fails as not found when the server holds neither a registry entry nor a credential', async () => {
     await expect(disconnectAccount('nobody@example.com')).rejects.toThrow(/not found/);
+  });
+});
+
+// Google answering a refresh with invalid_grant means the grant was revoked or expired on
+// Google's side. The server forgets the account's data but keeps it listed (ADR-204).
+describe('invalid_grant from Google', () => {
+  beforeEach(() => {
+    installRevocationHandling();
+  });
+
+  /** Expire the cached token so the next call has to refresh, and have Google refuse. */
+  function googleRevokes(): void {
+    _clearCache();
+    tokenAnswer = invalidGrant;
+  }
+
+  it('deletes the dead credential and keeps the registry entry', async () => {
+    await twoConnectedAccounts();
+    googleRevokes();
+
+    await expect(getAccessToken(GONE)).rejects.toThrow(/revoked or has expired/);
+
+    expect(await hasCredential(GONE)).toBe(false);
+    expect((await listAccounts()).map(a => ({ email: a.email, hasCredential: a.hasCredential }))).toEqual([
+      { email: GONE, hasCredential: false },
+      { email: KEPT, hasCredential: true },
+    ]);
+  });
+
+  it('clears the in-memory state held for the account', async () => {
+    const { goneScratchpad, keptScratchpad } = await twoConnectedAccounts();
+    googleRevokes();
+
+    await expect(getAccessToken(GONE)).rejects.toThrow();
+
+    expect(getScratchpadManager().get(goneScratchpad)).toBeNull();
+    expect(getScratchpadManager().get(keptScratchpad)).not.toBeNull();
+    expect(getSessionTracker().getContext(GONE)).toBeUndefined();
+    expect(getSessionTracker().getContext(KEPT)).toBeDefined();
+  });
+
+  it('does not delete a credential that a re-authentication replaced meanwhile', async () => {
+    await twoConnectedAccounts();
+    _clearCache();
+    // Google refuses the old token while a new one has just been saved.
+    tokenAnswer = async () => {
+      await saveCredential(GONE, credentialFor('refresh-new'));
+      return invalidGrant();
+    };
+
+    await expect(getAccessToken(GONE)).rejects.toThrow();
+
+    expect(await hasCredential(GONE)).toBe(true);
+  });
+
+  it('then tells a call for the account to re-authenticate it', async () => {
+    await twoConnectedAccounts();
+    googleRevokes();
+    await expect(getAccessToken(GONE)).rejects.toThrow();
+
+    await expect(getAccessToken(GONE)).rejects.toThrow(/No stored credential for gone@example\.com.*manage_accounts/);
   });
 });

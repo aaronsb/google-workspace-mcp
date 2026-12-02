@@ -39,8 +39,10 @@ vi.mock('@modelcontextprotocol/sdk/types.js', () => ({
 }));
 
 vi.mock('../../server/handler.js');
+vi.mock('../../server/account-disconnect.js');
 
 import { createServer } from '../../server/server.js';
+import { installRevocationHandling } from '../../server/account-disconnect.js';
 import { getActivePolicies } from '../../factory/safety.js';
 import { handleToolCall } from '../../server/handler.js';
 import { GoogleApiError } from '../../google/errors.js';
@@ -52,8 +54,12 @@ describe('createServer', () => {
   let listToolsHandler: (request: any) => Promise<any>;
   let callToolHandler: (request: any) => Promise<any>;
 
+  // clearMocks empties call records before each test, so read this one here.
+  let installedRevocationHandling = false;
+
   beforeAll(() => {
     createServer();
+    installedRevocationHandling = vi.mocked(installRevocationHandling).mock.calls.length > 0;
 
     // Extract handlers by schema key, not registration order
     for (const [schema, handler] of mockSetRequestHandler.mock.calls) {
@@ -79,6 +85,13 @@ describe('createServer', () => {
   it('activates account-access with no GWS_SAFETY_POLICY set', () => {
     expect(process.env.GWS_SAFETY_POLICY).toBeFalsy();
     expect(getActivePolicies().map((p) => p.name)).toContain('account-access');
+  });
+
+  // Without it, an invalid_grant from Google deletes the credential but leaves the
+  // account's scratchpads and session state in memory (ADR-204). The removal path's own
+  // tests install it themselves and stay green if this wiring is deleted.
+  it('installs revocation handling when the server is created', () => {
+    expect(installedRevocationHandling).toBe(true);
   });
 
   describe('ListTools handler', () => {

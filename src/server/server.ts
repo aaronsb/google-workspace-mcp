@@ -8,6 +8,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { toolSchemas } from './tools.js';
 import { handleToolCall } from './handler.js';
+import { installRevocationHandling } from './account-disconnect.js';
 import { GoogleApiError } from '../google/errors.js';
 import { nextSteps } from './formatting/next-steps.js';
 import { manifest } from '../factory/registry.js';
@@ -89,6 +90,8 @@ function initSafetyPolicies(): void {
 
 export function createServer(): Server {
   initSafetyPolicies();
+  // Before the token warmup, which is the first thing that can hear invalid_grant.
+  installRevocationHandling();
   log(`startup: ${toolSchemas.length} tools loaded`);
 
   const server = new Server(

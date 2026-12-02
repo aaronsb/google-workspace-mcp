@@ -12,7 +12,7 @@
 import { hasCredential, readCredential, removeCredential } from '../accounts/credentials.js';
 import { unregisterAccount } from '../accounts/registry.js';
 import { revokeToken, type RevocationResult } from '../accounts/oauth.js';
-import { invalidateToken } from '../accounts/token-service.js';
+import { invalidateToken, setRevocationHandler } from '../accounts/token-service.js';
 import { getScratchpadManager } from './scratchpad/handler.js';
 import { getSessionTracker, invalidateAccountListCache } from './session/index.js';
 
@@ -38,6 +38,14 @@ export function forgetAccountState(email: string): { discardedScratchpads: numbe
   getSessionTracker().forget(email);
   invalidateAccountListCache();
   return { discardedScratchpads };
+}
+
+/**
+ * Have the token service clear this state when Google refuses an account's refresh
+ * token. The token service deletes the dead credential itself; the registry entry stays.
+ */
+export function installRevocationHandling(): void {
+  setRevocationHandler(email => { forgetAccountState(email); });
 }
 
 /**

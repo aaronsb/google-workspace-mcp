@@ -59,6 +59,20 @@ describe('handleAccounts', () => {
       expect(result.refs.count).toBe(2);
     });
 
+    it('marks an account with no credential as needing re-authentication', async () => {
+      mockListAccounts.mockResolvedValue([
+        { email: 'a@test.com', category: 'personal', hasCredential: true } as any,
+        { email: 'b@test.com', category: 'work', hasCredential: false } as any,
+      ]);
+
+      const result = await handleAccounts({ operation: 'list' });
+      const line = (email: string) => result.text.split('\n').find(l => l.includes(email)) ?? '';
+
+      expect(line('b@test.com')).toContain('not authenticated');
+      expect(line('a@test.com')).not.toContain('not authenticated');
+      expect(result.refs.needsAuthentication).toEqual(['b@test.com']);
+    });
+
     it('returns empty message when no accounts', async () => {
       mockListAccounts.mockResolvedValue([]);
 
@@ -131,6 +145,7 @@ describe('handleAccounts', () => {
         tokenValid: true,
         scopes: ['https://www.googleapis.com/auth/gmail.modify', 'https://www.googleapis.com/auth/drive'],
         scopeCount: 2,
+        hasCredential: true,
         hasRefreshToken: true,
       access: 'readwrite' as const,
       stillAllowWrites: [],
@@ -154,7 +169,7 @@ describe('handleAccounts', () => {
       mockCheckStatus.mockResolvedValue({
         email: 'a@test.com', tokenValid: true,
         scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
-        scopeCount: 1, hasRefreshToken: true,
+        scopeCount: 1, hasCredential: true, hasRefreshToken: true,
         access: 'read' as const, stillAllowWrites: ['meet'],
       });
 
@@ -167,7 +182,7 @@ describe('handleAccounts', () => {
     it('says plainly read-only when nothing was confirmed', async () => {
       mockCheckStatus.mockResolvedValue({
         email: 'a@test.com', tokenValid: true, scopes: [], scopeCount: 0,
-        hasRefreshToken: true, access: 'read' as const, stillAllowWrites: [],
+        hasCredential: true, hasRefreshToken: true, access: 'read' as const, stillAllowWrites: [],
       });
 
       const result = await handleAccounts({ operation: 'status', email: 'a@test.com' });
@@ -180,6 +195,7 @@ describe('handleAccounts', () => {
         tokenValid: false,
         scopes: [],
         scopeCount: 0,
+        hasCredential: true,
         hasRefreshToken: false,
       access: 'readwrite' as const,
       stillAllowWrites: [],
@@ -190,6 +206,28 @@ describe('handleAccounts', () => {
       expect(result.text).toContain('[ ] Token invalid');
       expect(result.text).toContain('[ ] No refresh token');
       expect(result.refs.tokenValid).toBe(false);
+    });
+
+    // A registered account whose credential is gone: removed by hand, or deleted after
+    // Google answered invalid_grant (ADR-204). It holds no access of any level.
+    it('says a registered account with no credential needs re-authenticating', async () => {
+      mockCheckStatus.mockResolvedValue({
+        email: 'a@test.com',
+        tokenValid: false,
+        scopes: [],
+        scopeCount: 0,
+        hasCredential: false,
+        hasRefreshToken: false,
+        access: 'readwrite' as const,
+        stillAllowWrites: [],
+      });
+
+      const result = await handleAccounts({ operation: 'status', email: 'a@test.com' });
+
+      expect(result.text).toContain('No stored credential');
+      expect(result.text).toContain('manage_accounts authenticate');
+      expect(result.text).not.toContain('Full access');
+      expect(result.refs).toMatchObject({ email: 'a@test.com', tokenValid: false, hasCredential: false });
     });
 
     it('requires email', async () => {

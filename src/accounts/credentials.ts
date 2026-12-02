@@ -80,6 +80,24 @@ export async function removeCredential(email: string): Promise<boolean> {
   }
 }
 
+/**
+ * Delete the credential file only while it still holds this refresh token. Returns
+ * whether it was deleted.
+ *
+ * For a token Google has refused: a re-authentication that finished in the meantime
+ * wrote a new token to the same file, and that one must survive.
+ */
+export async function removeCredentialIfRefreshToken(email: string, refreshToken: string): Promise<boolean> {
+  let current: AuthorizedUserCredential;
+  try {
+    current = await readCredential(email);
+  } catch {
+    return false;
+  }
+  if (current.refresh_token !== refreshToken) return false;
+  return removeCredential(email);
+}
+
 export async function listCredentials(): Promise<string[]> {
   try {
     const dir = credentialsDir();

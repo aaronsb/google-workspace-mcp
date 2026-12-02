@@ -25,6 +25,8 @@ export interface AccountStatus {
   tokenValid: boolean;
   scopes: string[];
   scopeCount: number;
+  /** False for a registered account whose credential is gone: it is not authenticated. */
+  hasCredential: boolean;
   hasRefreshToken: boolean;
   /** Absent on credentials written before ADR-202, which are all read/write. */
   access: AccessLevel;
@@ -82,6 +84,7 @@ export async function checkAccountStatus(email: string): Promise<AccountStatus> 
       tokenValid: false,
       scopes: [],
       scopeCount: 0,
+      hasCredential: false,
       hasRefreshToken: false,
       access: 'readwrite',
       stillAllowWrites: [],
@@ -105,6 +108,7 @@ export async function checkAccountStatus(email: string): Promise<AccountStatus> 
     tokenValid,
     scopes,
     scopeCount: scopes.length,
+    hasCredential: true,
     hasRefreshToken,
     // Absent means read/write — see AuthorizedUserCredential.access.
     access: cred.access ?? 'readwrite',

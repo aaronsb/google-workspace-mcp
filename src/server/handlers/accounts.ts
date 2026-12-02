@@ -1,5 +1,5 @@
 import { listAccounts, authenticateAndAddAccount, type Account } from '../../accounts/registry.js';
-import { checkAccountStatus, reauthWithServices } from '../../accounts/auth.js';
+import { checkAccountStatus, reauthWithServices, type AccountStatus } from '../../accounts/auth.js';
 import { scopesForServices, ALL_SERVICES, GOOGLE_PERMISSIONS_URL, type AccessLevel } from '../../accounts/oauth.js';
 import { getAccessToken, invalidateToken } from '../../accounts/token-service.js';
 import { disconnectAccount, type DisconnectResult } from '../account-disconnect.js';
@@ -15,10 +15,13 @@ interface EnrichedAccount extends Account {
 }
 
 function formatAccountList(accounts: EnrichedAccount[]): { text: string; refs: Record<string, unknown> } {
+  // An account without a credential was never finished, was cleaned up by hand, or was
+  // revoked on Google's side (the server deletes the credential on invalid_grant).
   const lines = accounts.map(a => {
     const cred = a.hasCredential ? '[x]' : '[ ]';
     const desc = a.description ? ` — ${a.description}` : '';
-    return `${cred} ${a.email} (${a.category})${desc}`;
+    const auth = a.hasCredential ? '' : ' — not authenticated; reconnect with manage_accounts authenticate';
+    return `${cred} ${a.email} (${a.category})${desc}${auth}`;
   });
 
   return {
@@ -26,12 +29,27 @@ function formatAccountList(accounts: EnrichedAccount[]): { text: string; refs: R
     refs: {
       count: accounts.length,
       accounts: accounts.map(a => a.email),
+      needsAuthentication: accounts.filter(a => !a.hasCredential).map(a => a.email),
       email: accounts[0]?.email,
     },
   };
 }
 
-function formatStatus(status: { email: string; tokenValid: boolean; scopes: string[]; scopeCount: number; hasRefreshToken: boolean; access: AccessLevel; stillAllowWrites?: string[] }): { text: string; refs: Record<string, unknown> } {
+function formatStatus(status: AccountStatus): { text: string; refs: Record<string, unknown> } {
+  // No credential means no access at all, so none of the lines below would be true.
+  if (!status.hasCredential) {
+    return {
+      text: [
+        `## Account Status: ${status.email}`,
+        '',
+        '[ ] No stored credential — this account is registered but not authenticated. ' +
+        'Its access was removed, or Google reported it revoked or expired. ' +
+        'Reconnect it with manage_accounts authenticate.',
+      ].join('\n'),
+      refs: { email: status.email, tokenValid: false, hasCredential: false },
+    };
+  }
+
   const valid = status.tokenValid ? '[x] Token valid' : '[ ] Token invalid';
   const refresh = status.hasRefreshToken ? '[x] Has refresh token' : '[ ] No refresh token';
   // Say what this account can DO, not just which scope strings it holds — the scope list
