@@ -28,6 +28,7 @@ related:
   - ADR-201
   - ADR-202
   - ADR-301
+  - ADR-204
 ---
 
 # ADR-205: Removing an account disconnects it
