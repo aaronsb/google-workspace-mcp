@@ -145,7 +145,7 @@ async function readStoredCredential(email: string): Promise<AuthorizedUserCreden
  * shows as needing re-authentication.
  *
  * References:
- * - ADR-204, decision 2: invalid_grant means Google disconnected the account.
+ * - ADR-205, decision 2: invalid_grant means Google disconnected the account.
  */
 async function forgetRevokedGrant(email: string, refreshToken: string): Promise<void> {
   invalidateToken(email);

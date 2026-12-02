@@ -6,7 +6,7 @@
  * the one place that knows the full list, so a new per-account cache adds itself here.
  *
  * References:
- * - ADR-204: what removal and a revocation from Google's side clear, and in what order.
+ * - ADR-205: what removal and a revocation from Google's side clear, and in what order.
  */
 
 import { hasCredential, readCredential, removeCredential } from '../accounts/credentials.js';

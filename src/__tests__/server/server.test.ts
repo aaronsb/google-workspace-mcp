@@ -88,7 +88,7 @@ describe('createServer', () => {
   });
 
   // Without it, an invalid_grant from Google deletes the credential but leaves the
-  // account's scratchpads and session state in memory (ADR-204). The removal path's own
+  // account's scratchpads and session state in memory (ADR-205). The removal path's own
   // tests install it themselves and stay green if this wiring is deleted.
   it('installs revocation handling when the server is created', () => {
     expect(installedRevocationHandling).toBe(true);

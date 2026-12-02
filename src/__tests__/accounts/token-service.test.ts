@@ -133,7 +133,7 @@ describe('token-service', () => {
     });
 
     // An account removed while a refresh is in flight must not get its token cached
-    // back when that refresh lands (ADR-204).
+    // back when that refresh lands (ADR-205).
     it('keeps a refresh that was in flight from caching its token afterwards', async () => {
       let land!: (r: Response) => void;
       mockFetch

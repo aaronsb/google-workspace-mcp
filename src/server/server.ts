@@ -42,7 +42,7 @@ const OPERATION_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
  * put any string in it.
  *
  * References:
- * - ADR-204, decision 3: tool-call logs carry no argument contents.
+ * - ADR-205, decision 3: tool-call logs carry no argument contents.
  */
 function describeCall(name: string, args: Record<string, unknown>): string {
   const operation = args.operation;

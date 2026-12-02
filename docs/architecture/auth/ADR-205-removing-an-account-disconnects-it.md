@@ -24,7 +24,7 @@ related:
   - ADR-301
 ---
 
-# ADR-204: Removing an account disconnects it
+# ADR-205: Removing an account disconnects it
 
 ## Summary
 

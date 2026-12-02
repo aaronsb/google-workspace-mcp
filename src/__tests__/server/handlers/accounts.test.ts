@@ -209,7 +209,7 @@ describe('handleAccounts', () => {
     });
 
     // A registered account whose credential is gone: removed by hand, or deleted after
-    // Google answered invalid_grant (ADR-204). It holds no access of any level.
+    // Google answered invalid_grant (ADR-205). It holds no access of any level.
     it('says a registered account with no credential needs re-authenticating', async () => {
       mockCheckStatus.mockResolvedValue({
         email: 'a@test.com',

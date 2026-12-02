@@ -1,5 +1,5 @@
 /**
- * Removing an account disconnects it (ADR-204): revoke at Google, then clear every local
+ * Removing an account disconnects it (ADR-205): revoke at Google, then clear every local
  * trace the server holds for the account.
  *
  * The account files are real, in a temporary config and data directory, and so are the
@@ -227,7 +227,7 @@ describe('disconnectAccount', () => {
 });
 
 // Google answering a refresh with invalid_grant means the grant was revoked or expired on
-// Google's side. The server forgets the account's data but keeps it listed (ADR-204).
+// Google's side. The server forgets the account's data but keeps it listed (ADR-205).
 describe('invalid_grant from Google', () => {
   beforeEach(() => {
     installRevocationHandling();
