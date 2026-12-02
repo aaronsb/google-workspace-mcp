@@ -1,6 +1,6 @@
 import * as fs from 'node:fs/promises';
 import { accountsFilePath, configDir } from '../executor/paths.js';
-import { hasCredential, removeCredential } from './credentials.js';
+import { hasCredential, readDisconnectedRecord } from './credentials.js';
 import type { AccessLevel } from './oauth.js';
 import { authenticateAccount, type AuthResult } from './auth.js';
 
@@ -29,14 +29,28 @@ async function writeAccounts(data: AccountsFile): Promise<void> {
   await fs.writeFile(accountsFilePath(), JSON.stringify(data, null, 2), { mode: 0o600 });
 }
 
-export async function listAccounts(): Promise<Account[]> {
+export interface ListedAccount extends Account {
+  hasCredential: boolean;
+  /**
+   * The access level the account had, when Google refused its token and the server kept
+   * only that record (ADR-205). Absent for an account with a credential.
+   */
+  disconnected?: { access: AccessLevel };
+}
+
+export async function listAccounts(): Promise<ListedAccount[]> {
   const { accounts } = await readAccounts();
   // Enrich with credential status
   const enriched = await Promise.all(
-    accounts.map(async (account) => ({
-      ...account,
-      hasCredential: await hasCredential(account.email),
-    })),
+    accounts.map(async (account): Promise<ListedAccount> => {
+      if (await hasCredential(account.email)) return { ...account, hasCredential: true };
+      const record = await readDisconnectedRecord(account.email);
+      return {
+        ...account,
+        hasCredential: false,
+        ...(record ? { disconnected: { access: record.access } } : {}),
+      };
+    }),
   );
   return enriched;
 }
@@ -63,17 +77,21 @@ export async function addAccount(
   return account;
 }
 
-export async function removeAccount(email: string): Promise<void> {
+/**
+ * Delete the account's entry from accounts.json. Returns false when there was none.
+ *
+ * This is the registry's part of removing an account only. The credential, the grant at
+ * Google and the server's in-memory state belong to the removal path in
+ * server/account-disconnect.ts, which calls this.
+ */
+export async function unregisterAccount(email: string): Promise<boolean> {
   const data = await readAccounts();
   const index = data.accounts.findIndex(a => a.email === email);
-
-  if (index === -1) {
-    throw new Error(`Account ${email} not found`);
-  }
+  if (index === -1) return false;
 
   data.accounts.splice(index, 1);
   await writeAccounts(data);
-  await removeCredential(email);
+  return true;
 }
 
 export async function authenticateAndAddAccount(

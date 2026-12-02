@@ -52,6 +52,19 @@ describe('handleToolCall', () => {
     expect(mockCall).not.toHaveBeenCalled();
   });
 
+  it('reads no workspace data for an account named by manage_accounts', async () => {
+    // authenticate names an account before its credential exists; a baseline read then
+    // fails, and the tracker used to keep the failure as 0 unread for the session.
+    mockAccounts.mockResolvedValue({ text: 'ok', refs: {} });
+
+    const result = await handleToolCall('manage_accounts', {
+      operation: 'authenticate', email: 'not-yet-authenticated@example.invalid',
+    });
+
+    expect(mockCall).not.toHaveBeenCalled();
+    expect(result.text).not.toContain('Session context');
+  });
+
   it('hands the queue every tool, itself included, and deepens on nesting', async () => {
     // The queue's own tests build their nesting helper by hand, so they pass whether or
     // not handler.ts actually wires one up. This is the only place the production wiring
@@ -175,6 +188,20 @@ describe('handleToolCall', () => {
     ]);
     expect(result.text).toContain('1 fewer unread since session start (7 unread');
     expect(result.text.split('Session context')).toHaveLength(2);
+  });
+
+  it('reads no workspace data for an account named by a queued manage_accounts operation', async () => {
+    mockQueue.mockResolvedValue({ text: 'ok', refs: {} });
+
+    const result = await handleToolCall('bulk_operations', {
+      operations: [{
+        tool: 'manage_accounts',
+        args: { operation: 'authenticate', email: 'queued-auth@example.invalid' },
+      }],
+    });
+
+    expect(mockCall).not.toHaveBeenCalled();
+    expect(result.text).not.toContain('Session context');
   });
 
   it('routes manage_calendar to factory-generated handler', async () => {

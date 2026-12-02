@@ -40,6 +40,18 @@ const domainHandlers: Record<string, ToolHandler> = {
   manage_scratchpad: handleScratchpad,
 };
 
+/**
+ * Tools whose `email` names an account to manage, not one whose workspace the call reads.
+ * The session tracker does not run for them: `authenticate` names an account before its
+ * credential exists, and `remove` names one whose state is about to be cleared.
+ */
+const UNTRACKED_TOOLS = new Set(['manage_accounts']);
+
+/** The account a call works in, for the session tracker; none for account management. */
+function trackedEmail(toolName: string, email: unknown): string | undefined {
+  return UNTRACKED_TOOLS.has(toolName) ? undefined : resolvedEmail(email);
+}
+
 // Register factory-generated handlers
 for (const tool of generatedTools) {
   domainHandlers[tool.schema.name] = tool.handler;
@@ -139,7 +151,7 @@ async function dispatchToolCall(
     throw new Error(`Unknown tool: ${toolName}`);
   }
 
-  const email = typeof params.email === 'string' ? params.email : undefined;
+  const email = trackedEmail(toolName, params.email);
 
   if (email) {
     await tracker.ensureBaseline(email, currentEpoch);
@@ -162,12 +174,12 @@ async function dispatchToolCall(
   return result;
 }
 
-/** Extract email from the first queue operation that has one. */
+/** Extract email from the first queue operation that works in an account. */
 function extractEmailFromQueue(params: Record<string, unknown>): string | undefined {
-  const operations = params.operations as Array<{ args?: Record<string, unknown> }> | undefined;
+  const operations = params.operations as Array<{ tool?: string; args?: Record<string, unknown> }> | undefined;
   if (!Array.isArray(operations)) return undefined;
   for (const op of operations) {
-    const email = resolvedEmail(op.args?.email);
+    const email = trackedEmail(String(op.tool), op.args?.email);
     if (email) return email;
   }
   return undefined;

@@ -74,7 +74,7 @@ describe('credentials', () => {
       const err = new Error('ENOENT') as NodeJS.ErrnoException;
       err.code = 'ENOENT';
       mockFs.unlink.mockRejectedValue(err);
-      await expect(credentials.removeCredential('user@example.com')).resolves.toBeUndefined();
+      await expect(credentials.removeCredential('user@example.com')).resolves.toBe(false);
     });
 
     it('rethrows non-ENOENT errors', async () => {

@@ -88,5 +88,6 @@ describe('checkAccountStatus — access level', () => {
 
     expect(status.tokenValid).toBe(false);
     expect(status.access).toBe('readwrite');
+    expect(status.hasCredential).toBe(false);
   });
 });

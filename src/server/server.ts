@@ -8,6 +8,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { toolSchemas } from './tools.js';
 import { handleToolCall } from './handler.js';
+import { installRevocationHandling } from './account-disconnect.js';
 import { GoogleApiError } from '../google/errors.js';
 import { nextSteps } from './formatting/next-steps.js';
 import { manifest } from '../factory/registry.js';
@@ -27,6 +28,27 @@ import {
 
 function log(msg: string): void {
   process.stderr.write(`[google-workspace-mcp] ${msg}\n`);
+}
+
+/** What an operation name looks like. Anything else is not echoed to the log. */
+const OPERATION_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+
+/**
+ * Describe a tool call for the log: the tool and its operation, nothing else.
+ *
+ * Arguments carry message bodies, recipients, search queries and document text, and
+ * stderr ends up in host logs the user does not think of as holding their mail. The
+ * operation is echoed only when it looks like an operation name, because the agent can
+ * put any string in it.
+ *
+ * References:
+ * - ADR-205, decision 3: tool-call logs carry no argument contents.
+ */
+function describeCall(name: string, args: Record<string, unknown>): string {
+  const operation = args.operation;
+  return typeof operation === 'string' && OPERATION_NAME.test(operation)
+    ? `${name} ${operation}`
+    : name;
 }
 
 /**
@@ -68,6 +90,8 @@ function initSafetyPolicies(): void {
 
 export function createServer(): Server {
   initSafetyPolicies();
+  // Before the token warmup, which is the first thing that can hear invalid_grant.
+  installRevocationHandling();
   log(`startup: ${toolSchemas.length} tools loaded`);
 
   const server = new Server(
@@ -96,9 +120,10 @@ export function createServer(): Server {
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
 
+    const params = (args ?? {}) as Record<string, unknown>;
     try {
-      log(`call: ${name} ${JSON.stringify(args ?? {}).slice(0, 200)}`);
-      const result = await handleToolCall(name, (args ?? {}) as Record<string, unknown>);
+      log(`call: ${describeCall(name, params)}`);
+      const result = await handleToolCall(name, params);
       log(`done: ${name}`);
       const content: Array<Record<string, unknown>> = [{ type: 'text', text: result.text }];
       if (result.content) {
