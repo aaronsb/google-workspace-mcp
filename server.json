@@ -22,14 +22,14 @@
         {
           "name": "GOOGLE_CLIENT_ID",
           "description": "Google OAuth 2.0 Client ID (Desktop application)",
-          "required": true,
-          "sensitive": true
+          "isRequired": true,
+          "isSecret": true
         },
         {
           "name": "GOOGLE_CLIENT_SECRET",
           "description": "Google OAuth 2.0 Client Secret",
-          "required": true,
-          "sensitive": true
+          "isRequired": true,
+          "isSecret": true
         }
       ]
     }
