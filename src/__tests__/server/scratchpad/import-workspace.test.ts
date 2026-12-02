@@ -1,5 +1,5 @@
 /**
- * Email and doc imports save attachments and images into the workspace. They used to
+ * Email and doc imports save attachments and images into the account's workspace folder. They used to
  * ignore an invalid workspace (one that is HOME, say) and write anyway, and they wrote
  * without verifyPathSafety. They now refuse an invalid workspace before changing the
  * scratchpad, and check each file they write.
@@ -19,6 +19,7 @@ const ACCOUNT = 'someone@example.com';
 const root = path.join(os.tmpdir(), `gws-import-ws-${process.pid}-${Date.now()}`);
 const home = path.join(root, 'home');
 const workspace = path.join(root, 'workspace');
+const accountDir = path.join(workspace, 'someone_at_example_dot_com');
 const outside = path.join(root, 'outside');
 const originalWorkspaceDir = process.env.WORKSPACE_DIR;
 const originalHome = process.env.HOME;
@@ -105,7 +106,7 @@ describe('email import', () => {
 
     expect(result.refs.error).toBeUndefined();
     expect(result.refs.attachmentsImported).toBe(1);
-    await expect(fs.readFile(path.join(workspace, `${shortId(id)}-report.pdf`), 'utf8')).resolves.toBe('%PDF');
+    await expect(fs.readFile(path.join(accountDir, `${shortId(id)}-report.pdf`), 'utf8')).resolves.toBe('%PDF');
     expect(content(id)).toContain('hello body');
   });
 
@@ -163,7 +164,8 @@ describe('email import', () => {
     gmailServesMessageWithAttachment();
     const id = getScratchpadManager().create({ content: 'before' });
     await fs.writeFile(path.join(outside, 'landed.pdf'), 'original');
-    await fs.symlink(path.join(outside, 'landed.pdf'), path.join(workspace, `${shortId(id)}-report.pdf`));
+    await fs.mkdir(accountDir);
+    await fs.symlink(path.join(outside, 'landed.pdf'), path.join(accountDir, `${shortId(id)}-report.pdf`));
 
     const result = await importEmail(id);
 
@@ -181,7 +183,7 @@ describe('doc import', () => {
 
     expect(result.refs.error).toBeUndefined();
     expect(result.text).toMatch(/1 embedded image\(s\) extracted as attachments/);
-    await expect(fs.readFile(path.join(workspace, `${shortId(id)}-image-1.png`), 'utf8')).resolves.toBe('png bytes');
+    await expect(fs.readFile(path.join(accountDir, `${shortId(id)}-image-1.png`), 'utf8')).resolves.toBe('png bytes');
     const att = getScratchpadManager().getAttachments(id)!;
     expect([...att.values()].map(a => a.filename)).toEqual([`${shortId(id)}-image-1.png`]);
     expect(content(id)).toContain(`](att:${[...att.keys()][0]} "${shortId(id)}-image-1.png`);
@@ -219,7 +221,8 @@ describe('doc import', () => {
     driveExportsDocWithImage();
     const id = getScratchpadManager().create({ content: 'before' });
     await fs.writeFile(path.join(outside, 'landed.png'), 'original');
-    await fs.symlink(path.join(outside, 'landed.png'), path.join(workspace, `${shortId(id)}-image-1.png`));
+    await fs.mkdir(accountDir);
+    await fs.symlink(path.join(outside, 'landed.png'), path.join(accountDir, `${shortId(id)}-image-1.png`));
 
     const result = await importDoc(id);
 
@@ -231,12 +234,13 @@ describe('doc import', () => {
     driveExportsDocWithImage(2);
     const id = getScratchpadManager().create({ content: 'before' });
     await fs.writeFile(path.join(outside, 'landed.png'), 'original');
-    await fs.symlink(path.join(outside, 'landed.png'), path.join(workspace, `${shortId(id)}-image-2.png`));
+    await fs.mkdir(accountDir);
+    await fs.symlink(path.join(outside, 'landed.png'), path.join(accountDir, `${shortId(id)}-image-2.png`));
 
     const result = await importDoc(id);
 
     expect(result.refs.error).toBe(true);
-    await expect(fs.stat(path.join(workspace, `${shortId(id)}-image-1.png`))).rejects.toThrow(/ENOENT/);
+    await expect(fs.stat(path.join(accountDir, `${shortId(id)}-image-1.png`))).rejects.toThrow(/ENOENT/);
     expect(getScratchpadManager().getAttachments(id)?.size ?? 0).toBe(0);
     expect(content(id)).toBe('before');
   });

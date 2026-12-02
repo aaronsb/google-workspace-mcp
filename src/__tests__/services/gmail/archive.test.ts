@@ -4,7 +4,7 @@
  * the message and writes a file, and never touches Gmail's INBOX label.
  *
  * The handler goes through the Google API client we own (`call`), so the client
- * is the seam to mock. The workspace is mocked to a temp dir.
+ * is the seam to mock. The workspace is a real temp dir (WORKSPACE_DIR).
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,14 +16,10 @@ import * as path from 'node:path';
 vi.mock('../../../google/client.js');
 import { mockCall } from '../../server/handlers/__mocks__/client.js';
 
-// Mock the workspace module with a temp dir.
+// A real workspace in a temp dir. The archive lands in the account's folder.
 const tmpWorkspace = path.join(os.tmpdir(), `gws-test-gmail-archive-${Date.now()}`);
-vi.mock('../../../executor/workspace.js', () => ({
-  ensureWorkspaceDir: vi.fn(async () => ({ path: tmpWorkspace, valid: true })),
-  getWorkspaceDir: vi.fn(() => tmpWorkspace),
-  resolveWorkspacePath: vi.fn((filename: string) => path.join(tmpWorkspace, filename)),
-  verifyPathSafety: vi.fn(async () => {}),
-}));
+const accountDir = path.join(tmpWorkspace, 'user_at_test_dot_com');
+process.env.WORKSPACE_DIR = tmpWorkspace;
 
 import { gmailPatch } from '../../../services/gmail/patch.js';
 
@@ -71,8 +67,9 @@ describe('gmailPatch archive handler', () => {
       expect.objectContaining({ account: 'user@test.com' }),
     );
 
-    // Default filename: "<date>_<subject-slug>.md"
+    // Default filename: "<date>_<subject-slug>.md", in the account's folder
     expect(result.refs.filename).toBe('2026-08-19_hello-world.md');
+    expect(result.refs.path).toBe(path.join(accountDir, '2026-08-19_hello-world.md'));
 
     const written = await fs.readFile(String(result.refs.path), 'utf-8');
     expect(written).toContain('# Hello World!');
@@ -89,7 +86,7 @@ describe('gmailPatch archive handler', () => {
     const handler = gmailPatch.customHandlers!.archive!;
     const result = await handler({ messageId: 'msg-1', outputPath: 'subdir/note.md' }, 'user@test.com');
 
-    const out = path.join(tmpWorkspace, 'subdir', 'note.md');
+    const out = path.join(accountDir, 'subdir', 'note.md');
     expect(result.refs.path).toBe(out);
     const written = await fs.readFile(out, 'utf-8');
     expect(written).toContain('# Hello World!');

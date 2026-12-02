@@ -1,17 +1,19 @@
 /**
- * Send adapter: workspace — writes scratchpad content to a file in the workspace directory.
- * Attachments are copied alongside the content file.
+ * Send adapter: workspace — writes scratchpad content to a file in the account's
+ * workspace folder. Attachments are copied alongside the content file.
  */
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
-  ensureWorkspaceDir, getWorkspaceDir, resolveWorkspacePath, verifyPathSafety,
+  accountWorkspaceDir, prepareAccountWrite, resolveAccountPath, verifyAccountReadable, verifyPathSafety,
 } from '../../../executor/workspace.js';
 import type { HandlerResponse } from '../../handler.js';
 import type { ScratchpadManager } from '../manager.js';
 
 interface WorkspaceTargetParams {
+  /** The account whose workspace folder receives the file. */
+  email: string;
   filename: string;
 }
 
@@ -25,41 +27,33 @@ export async function sendWorkspace(
     return { text: `Scratchpad ${scratchpadId} not found.`, refs: { error: true } };
   }
 
-  const { filename } = targetParams;
-  if (!filename) {
+  const { email, filename } = targetParams;
+  if (!email || !filename) {
     return {
-      text: `Send failed: filename is required for workspace target.\nScratchpad ${scratchpadId} is still active.`,
-      refs: { error: true, scratchpadId },
-    };
-  }
-
-  const wsStatus = await ensureWorkspaceDir();
-  if (!wsStatus.valid) {
-    return {
-      text: `Send failed: workspace invalid — ${wsStatus.warning}\nScratchpad ${scratchpadId} is still active.`,
+      text: `Send failed: email (the account whose workspace folder receives the file) and filename are required for workspace target.\nScratchpad ${scratchpadId} is still active.`,
       refs: { error: true, scratchpadId },
     };
   }
 
   try {
-    const filePath = resolveWorkspacePath(filename);
-    await verifyPathSafety(filePath);
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    const filePath = await prepareAccountWrite(email, filename);
     await fs.writeFile(filePath, content, 'utf-8');
 
     const size = Buffer.byteLength(content);
 
-    // Copy attachments alongside the content file. Both ends are held to the workspace:
-    // the source by its real path, the destination by its name's last segment only.
+    // Copy attachments alongside the content file. Both ends are held to the account:
+    // the source must be in its folder (or a root file from before per-account
+    // folders), the destination is its name's last segment in the target's folder.
     const attachments = scratchpads.getAttachments(scratchpadId);
-    const targetDir = path.relative(getWorkspaceDir(), path.dirname(filePath));
+    const accountDir = accountWorkspaceDir(email);
+    const targetDir = path.relative(accountDir, path.dirname(filePath));
     let copiedCount = 0;
     const failures: string[] = [];
     for (const att of attachments?.values() ?? []) {
       try {
-        await verifyPathSafety(att.location);
-        const destPath = resolveWorkspacePath(path.join(targetDir, path.basename(att.filename)));
-        await verifyPathSafety(destPath);
+        await verifyAccountReadable(email, att.location);
+        const destPath = resolveAccountPath(email, path.join(targetDir, path.basename(att.filename)));
+        await verifyPathSafety(destPath, accountDir);
         // Only copy if source and dest differ (workspace files may already be in place)
         if (path.resolve(att.location) !== destPath) {
           await fs.copyFile(att.location, destPath);

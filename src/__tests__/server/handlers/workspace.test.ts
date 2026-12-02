@@ -1,0 +1,164 @@
+/**
+ * manage_workspace works in one account's folder (ADR-206). Files from before
+ * per-account folders stay at the root: listed apart, readable, deletable, and never a
+ * way into another account's folder.
+ *
+ * Real temporary directories throughout; nothing about the file system is mocked.
+ */
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import { handleWorkspace } from '../../../server/handlers/workspace.js';
+
+const ALICE = 'alice@example.com';
+const BOB = 'bob@example.org';
+
+const base = path.join(os.tmpdir(), `gws-ws-handler-${process.pid}-${Date.now()}`);
+const root = path.join(base, 'workspace');
+const aliceDir = path.join(root, 'alice_at_example_dot_com');
+const bobDir = path.join(root, 'bob_at_example_dot_org');
+const saved = { ws: process.env.WORKSPACE_DIR, config: process.env.XDG_CONFIG_HOME };
+
+async function write(p: string, content = 'x'): Promise<void> {
+  await fs.mkdir(path.dirname(p), { recursive: true });
+  await fs.writeFile(p, content);
+}
+
+beforeEach(async () => {
+  await fs.rm(base, { recursive: true, force: true });
+  process.env.WORKSPACE_DIR = root;
+  process.env.XDG_CONFIG_HOME = path.join(base, 'config');
+  await write(path.join(base, 'config', 'google-workspace-mcp', 'accounts.json'),
+    JSON.stringify({ accounts: [{ email: ALICE, category: 'personal' }, { email: BOB, category: 'work' }] }));
+  await write(path.join(bobDir, 'secret.txt'), 'bob only');
+  await write(path.join(root, 'old-invoice.txt'), 'from an earlier release');
+});
+
+afterEach(async () => {
+  await fs.rm(base, { recursive: true, force: true });
+});
+
+afterAll(() => {
+  for (const [key, value] of [['WORKSPACE_DIR', saved.ws], ['XDG_CONFIG_HOME', saved.config]] as const) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+describe('writes', () => {
+  it('land in the account\'s folder', async () => {
+    const result = await handleWorkspace({ operation: 'write', email: ALICE, filename: 'notes/today.md', content: 'hi' });
+
+    expect(result.refs.path).toBe(path.join(aliceDir, 'notes', 'today.md'));
+    await expect(fs.readFile(path.join(aliceDir, 'notes', 'today.md'), 'utf8')).resolves.toBe('hi');
+  });
+
+  it('need an account', async () => {
+    await expect(handleWorkspace({ operation: 'write', filename: 'x.md', content: 'hi' }))
+      .rejects.toThrow(/email is required for write/);
+  });
+
+  it('mkdir, compress and decompress stay in the folder too', async () => {
+    await handleWorkspace({ operation: 'mkdir', email: ALICE, path: 'archive' });
+    await handleWorkspace({ operation: 'write', email: ALICE, filename: 'data.txt', content: 'abc' });
+    await handleWorkspace({ operation: 'compress', email: ALICE, filename: 'data.txt' });
+    await handleWorkspace({ operation: 'decompress', email: ALICE, filename: 'data.txt.gz', destination: 'archive/data.txt' });
+
+    expect((await fs.readdir(aliceDir, { recursive: true })).sort())
+      .toEqual(['archive', path.join('archive', 'data.txt'), 'data.txt', 'data.txt.gz']);
+    expect((await fs.stat(path.join(aliceDir, 'archive'))).mode & 0o777).toBe(0o700);
+  });
+});
+
+describe('reads', () => {
+  it('cannot reach another account\'s file by climbing out', async () => {
+    await expect(handleWorkspace({ operation: 'read', email: ALICE, filename: '../bob_at_example_dot_org/secret.txt' }))
+      .rejects.toThrow(/traversal/);
+  });
+
+  it('cannot reach another account\'s file by absolute path', async () => {
+    await expect(handleWorkspace({ operation: 'read', email: ALICE, filename: path.join(bobDir, 'secret.txt') }))
+      .rejects.toThrow(/ENOENT/);
+  });
+
+  it('cannot reach another account\'s file through a symlink', async () => {
+    await fs.mkdir(aliceDir, { recursive: true });
+    await fs.symlink(path.join(bobDir, 'secret.txt'), path.join(aliceDir, 'peek.txt'));
+
+    await expect(handleWorkspace({ operation: 'read', email: ALICE, filename: 'peek.txt' }))
+      .rejects.toThrow(/Symlink escape/);
+  });
+
+  it('cannot reach an account\'s folder by naming it without an account', async () => {
+    await expect(handleWorkspace({ operation: 'read', filename: 'bob_at_example_dot_org/secret.txt' }))
+      .rejects.toThrow(/not a file from before per-account folders/);
+  });
+
+  it('fall back to a root file from before per-account folders, and say so', async () => {
+    const result = await handleWorkspace({ operation: 'read', email: ALICE, filename: 'old-invoice.txt' });
+
+    expect(result.refs).toMatchObject({ path: path.join(root, 'old-invoice.txt'), legacy: true });
+    expect(result.text).toContain('from before per-account folders');
+    expect(result.text).toContain('from an earlier release');
+  });
+
+  it('read a root file without an account', async () => {
+    const result = await handleWorkspace({ operation: 'read', filename: 'old-invoice.txt' });
+    expect(result.refs).toMatchObject({ legacy: true, content: 'from an earlier release' });
+  });
+});
+
+describe('list', () => {
+  it('shows one account\'s files, then the older root files apart', async () => {
+    await write(path.join(aliceDir, 'mine.txt'), 'alice');
+
+    const result = await handleWorkspace({ operation: 'list', email: ALICE });
+
+    expect(result.refs).toMatchObject({ account: ALICE, entries: ['mine.txt'], legacy: ['old-invoice.txt'] });
+    expect(result.text).toContain('### From before per-account folders (1 file)');
+    expect(result.text).not.toContain('secret.txt');
+  });
+
+  it('without an account, summarizes each account folder and lists the older files', async () => {
+    await write(path.join(aliceDir, 'mine.txt'), 'alice');
+
+    const result = await handleWorkspace({ operation: 'list' });
+
+    expect(result.refs.accounts).toEqual([
+      { email: ALICE, folder: 'alice_at_example_dot_com', files: 1 },
+      { email: BOB, folder: 'bob_at_example_dot_org', files: 1 },
+    ]);
+    expect(result.refs.legacy).toEqual(['old-invoice.txt']);
+    expect(result.text).toContain(`- ${BOB}/ (1 file)`);
+    expect(result.text).not.toContain('secret.txt');
+  });
+});
+
+describe('delete and move', () => {
+  it('delete without an account removes a root file', async () => {
+    await handleWorkspace({ operation: 'delete', filename: 'old-invoice.txt' });
+    await expect(fs.stat(path.join(root, 'old-invoice.txt'))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('delete without an account never removes an account\'s folder', async () => {
+    await expect(handleWorkspace({ operation: 'delete', filename: 'bob_at_example_dot_org' }))
+      .rejects.toThrow(/account's workspace folder/);
+    await expect(fs.readFile(path.join(bobDir, 'secret.txt'), 'utf8')).resolves.toBe('bob only');
+  });
+
+  it('delete with an account works only inside its folder', async () => {
+    await expect(handleWorkspace({ operation: 'delete', email: ALICE, filename: '../bob_at_example_dot_org' }))
+      .rejects.toThrow(/traversal/);
+    await expect(fs.readFile(path.join(bobDir, 'secret.txt'), 'utf8')).resolves.toBe('bob only');
+  });
+
+  it('move adopts a root file into the account\'s folder', async () => {
+    await handleWorkspace({ operation: 'move', email: ALICE, source: 'old-invoice.txt', destination: 'invoices/old.txt' });
+
+    await expect(fs.readFile(path.join(aliceDir, 'invoices', 'old.txt'), 'utf8')).resolves.toBe('from an earlier release');
+    await expect(fs.stat(path.join(root, 'old-invoice.txt'))).rejects.toThrow(/ENOENT/);
+  });
+});

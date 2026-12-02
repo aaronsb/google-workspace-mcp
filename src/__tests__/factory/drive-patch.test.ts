@@ -8,7 +8,7 @@
  * own (`call` / `download`). `upload` is covered in
  * src/__tests__/server/handlers/drive.test.ts.
  */
-import { afterAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -19,15 +19,10 @@ vi.mock('../../google/client.js');
 import { mockCall, mockDownload } from '../server/handlers/__mocks__/client.js';
 import { requestFor, queryOf } from '../support/request.js';
 
-// Mock workspace module with a temp dir
+// A real workspace in a temp dir; files land in the account's folder.
 const tmpWorkspace = path.join(os.tmpdir(), `gws-test-${Date.now()}`);
-vi.mock('../../executor/workspace.js', () => ({
-  ensureWorkspaceDir: vi.fn(async () => ({ path: tmpWorkspace, valid: true })),
-  getWorkspaceDir: vi.fn(() => tmpWorkspace),
-  resolveWorkspacePath: vi.fn((filename: string) => path.join(tmpWorkspace, filename)),
-  sanitizeFilename: vi.fn((name: string) => name),
-  verifyPathSafety: vi.fn(async () => {}),
-}));
+const accountDir = path.join(tmpWorkspace, 'user_at_test_dot_com');
+process.env.WORKSPACE_DIR = tmpWorkspace;
 
 // Mock file-output to avoid reading actual files
 vi.mock('../../executor/file-output.js', () => ({
@@ -55,10 +50,7 @@ describe('drivePatch custom handlers', () => {
 
   describe('export', () => {
     it('streams to the resolved output path via files.export', async () => {
-      const outputPath = path.join(tmpWorkspace, 'subdir', 'Report.txt');
-
-      const { resolveWorkspacePath } = await import('../../executor/workspace.js');
-      (resolveWorkspacePath as Mock).mockReturnValue(outputPath);
+      const outputPath = path.join(accountDir, 'subdir', 'Report.txt');
 
       // files.get for the source name…
       mockCall.mockResolvedValueOnce({ name: 'Report.gdoc' });
@@ -84,10 +76,7 @@ describe('drivePatch custom handlers', () => {
     });
 
     it('handler mkdir is required — the parent dir exists by the time bytes land', async () => {
-      const outputPath = path.join(tmpWorkspace, 'deep', 'nested', 'Doc.txt');
-
-      const { resolveWorkspacePath } = await import('../../executor/workspace.js');
-      (resolveWorkspacePath as Mock).mockReturnValue(outputPath);
+      const outputPath = path.join(accountDir, 'deep', 'nested', 'Doc.txt');
 
       // Verify the parent directory does NOT exist before handler runs
       const parentBefore = await fs.stat(path.dirname(outputPath)).catch(() => null);
@@ -104,18 +93,16 @@ describe('drivePatch custom handlers', () => {
 
       const handler = drivePatch.customHandlers!.export!;
       await handler(
-        { fileId: 'abc123', mimeType: 'text/plain' },
+        { fileId: 'abc123', mimeType: 'text/plain', outputPath: 'deep/nested/Doc.txt' },
         'user@test.com',
       );
 
       expect(mockDownload).toHaveBeenCalledTimes(1);
+      expect(mockDownload.mock.calls[0][3]).toBe(outputPath);
     });
 
     it('works with flat filename (no subdirectory)', async () => {
-      const outputPath = path.join(tmpWorkspace, 'Doc.pdf');
-
-      const { resolveWorkspacePath } = await import('../../executor/workspace.js');
-      (resolveWorkspacePath as Mock).mockReturnValue(outputPath);
+      const outputPath = path.join(accountDir, 'Doc.pdf');
 
       mockCall.mockResolvedValueOnce({ name: 'Doc' });
       mockDownload.mockImplementationOnce(async (_svc, _rp, _params, out) => {
@@ -130,6 +117,7 @@ describe('drivePatch custom handlers', () => {
       );
 
       expect(result.text).toBeDefined();
+      expect(mockDownload.mock.calls[0][3]).toBe(outputPath);
       expect(mockCall).toHaveBeenCalledTimes(1);      // files.get (name)
       expect(mockDownload).toHaveBeenCalledTimes(1);  // files.export
     });
@@ -464,10 +452,7 @@ describe('drivePatch custom handlers', () => {
 
   describe('download', () => {
     it('creates parent directories before the bytes are streamed to disk', async () => {
-      const outputPath = path.join(tmpWorkspace, 'images', 'photo.png');
-
-      const { resolveWorkspacePath } = await import('../../executor/workspace.js');
-      (resolveWorkspacePath as Mock).mockReturnValue(outputPath);
+      const outputPath = path.join(accountDir, 'images', 'photo.png');
 
       // Verify parent does NOT exist before handler runs
       const parentBefore = await fs.stat(path.dirname(outputPath)).catch(() => null);

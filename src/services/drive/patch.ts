@@ -17,7 +17,7 @@ import { call, download, upload } from '../../google/client.js';
 import { lookupMimeType } from '../gmail/mime.js';
 import { formatFileList, formatFileDetail } from '../../server/formatting/markdown.js';
 import { requireString } from '../../server/handlers/validate.js';
-import { ensureWorkspaceDir, resolveWorkspacePath, verifyPathSafety } from '../../executor/workspace.js';
+import { prepareAccountWrite, resolveAccountRead, verifyAccountReadable } from '../../executor/workspace.js';
 import { isTextFile, formatFileOutput, buildImageBlock, buildImageBlockFromFile, isImageFile, type FileOutputResult } from '../../executor/file-output.js';
 import { downloadToWorkspace } from './workspace-download.js';
 import type { ServicePatch } from '../../factory/types.js';
@@ -113,18 +113,18 @@ export const drivePatch: ServicePatch = {
      * for a small file.
      */
     upload: async (params, account): Promise<HandlerResponse> => {
-      // A RELATIVE path is workspace-relative — the same convention `download`,
-      // `export` and email attachments already use. It used to resolve against the
-      // server's cwd (which is wherever the MCP client happened to launch it, often
-      // `/`), so a file just written by manage_workspace or a scratchpad `send` could
-      // not be uploaded by the name it was given: `ENOENT: smoke/report.md`. The two
-      // halves of the same tool disagreed about what a path meant.
+      // A RELATIVE path names a file in the account's workspace folder — the same
+      // convention `download`, `export` and email attachments use — falling back to a
+      // root file from before per-account folders. It once resolved against the
+      // server's cwd, so a file just written by manage_workspace or a scratchpad `send`
+      // could not be uploaded by the name it was given.
       //
-      // Absolute paths are untouched, so anything uploading from outside the workspace
-      // keeps working.
+      // An ABSOLUTE path must point into the same places: the account's folder or a
+      // root file. Nothing outside the workspace, and no other account's folder.
       const given = requireString(params, 'filePath');
-      const filePath = isAbsolute(given) ? given : resolveWorkspacePath(given);
-      await verifyPathSafety(filePath);
+      const { path: filePath } = isAbsolute(given)
+        ? await verifyAccountReadable(account, given)
+        : await resolveAccountRead(account, given);
       const media = await readFile(filePath);
 
       const metadata: Record<string, unknown> = {
@@ -398,14 +398,8 @@ export const drivePatch: ServicePatch = {
       const baseName = String(meta.name || `export-${fileId}`).replace(/\.[^.]+$/, '');
       const filename = String(params.outputPath || `${baseName}${ext}`);
 
-      // Ensure workspace and resolve output path
-      const wsStatus = await ensureWorkspaceDir();
-      if (!wsStatus.valid) throw new Error(`Workspace invalid: ${wsStatus.warning}`);
-      const outputPath = resolveWorkspacePath(filename);
-      await verifyPathSafety(outputPath);
-
-      // Ensure parent directories exist (outputPath may contain subdirectories)
-      await fs.mkdir(path.dirname(outputPath), { recursive: true });
+      // Resolve in the account's workspace folder; parent directories are created.
+      const outputPath = await prepareAccountWrite(account, filename);
 
       // Stream the exported bytes straight to disk (ADR-103).
       await download('drive', 'files.export', { fileId, mimeType }, outputPath, { account });

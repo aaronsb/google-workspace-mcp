@@ -65,7 +65,7 @@ operations:
         maps_to: id
       outputPath:
         type: string
-        description: "Local path to save the markdown file (workspace-relative; defaults to a slug from the message date and subject)"
+        description: "Local path to save the markdown file (relative to the account's workspace folder; defaults to a slug from the message date and subject)"
     defaults:
       userId: me
 
@@ -96,7 +96,7 @@ operations:
         description: "BCC email(s), comma-separated"
       attachments:
         type: string
-        description: "Workspace filenames to attach, comma-separated (files must exist in workspace via manage_workspace). Creates draft when present."
+        description: "Workspace filenames to attach, comma-separated, from the account's workspace folder (see manage_workspace); a name missing there falls back to a file from before per-account folders. Creates draft when present."
       html:
         type: boolean
         description: "Treat body as HTML content (default: plain text)"
@@ -118,7 +118,7 @@ operations:
         required: true
       attachments:
         type: string
-        description: "Workspace filenames to attach, comma-separated (files must exist in workspace via manage_workspace). Creates draft when present."
+        description: "Workspace filenames to attach, comma-separated, from the account's workspace folder (see manage_workspace); a name missing there falls back to a file from before per-account folders. Creates draft when present."
       html:
         type: boolean
         description: "Treat body as HTML content (default: plain text)"
@@ -143,7 +143,7 @@ operations:
         description: "CC email(s), comma-separated. On `replyAll` these are ADDITIONAL — they do not replace the recipients already on the thread."
       attachments:
         type: string
-        description: "Workspace filenames to attach, comma-separated (files must exist in workspace via manage_workspace). Creates draft when present."
+        description: "Workspace filenames to attach, comma-separated, from the account's workspace folder (see manage_workspace); a name missing there falls back to a file from before per-account folders. Creates draft when present."
       html:
         type: boolean
         description: "Treat body as HTML content (default: plain text)"
@@ -268,7 +268,7 @@ operations:
 
   getAttachment:
     type: detail
-    description: "download an email attachment to workspace directory (use read first to see attachment list)"
+    description: "download an email attachment to the account's workspace folder (use read first to see attachment list)"
     resource: users.messages.attachments.get
     params:
       messageId:

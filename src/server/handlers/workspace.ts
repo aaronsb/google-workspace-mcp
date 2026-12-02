@@ -2,23 +2,48 @@
  * Workspace handler — file CRUD within the sandboxed workspace directory.
  *
  * The workspace is the exchange point between the MCP server and the agent.
- * Files saved by getAttachment, download, and export land here. The agent
- * can also read, write, and manage files directly — including nested directories.
+ * Files saved by getAttachment, download, and export land here, in the folder of the
+ * account that fetched them. The agent can also read, write, and manage files directly,
+ * including nested directories, always in one account's folder (`email`).
+ *
+ * Files at the root of the workspace predate per-account folders. Without `email`,
+ * `list`, `read` and `delete` act on them so the user can tidy them; with `email`, a
+ * read falls back to one when the account's folder has no file of that name, and
+ * `move` adopts one into the account's folder.
+ *
+ * References:
+ * - ADR-206: the per-account layout and the fallback to root files.
  */
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
-import { ensureWorkspaceDir, resolveWorkspacePath, verifyPathSafety, getWorkspaceDir, sanitizePath } from '../../executor/workspace.js';
+import {
+  accountWorkspaceDir, ensureAccountWorkspace, ensureWorkspaceDir, getWorkspaceDir,
+  isAccountFolderName, listAccountFolders, prepareAccountWrite, resolveAccountPath,
+  resolveAccountRead, resolveLegacyPath, sanitizePath, verifyLegacyPath, verifyPathSafety,
+  type WorkspaceRead,
+} from '../../executor/workspace.js';
+import { emailToSlug } from '../../executor/paths.js';
+import { listAccounts } from '../../accounts/registry.js';
 import { isTextFile, buildImageBlockFromFile } from '../../executor/file-output.js';
 import type { HandlerResponse } from '../formatting/markdown.js';
 
-/** Recursively list files under a directory, returning relative paths. Skips symlinks that escape the workspace. */
-async function listRecursive(root: string, subdir: string = ''): Promise<{ relativePath: string; size: number; isDir: boolean }[]> {
-  const entries: { relativePath: string; size: number; isDir: boolean }[] = [];
+interface ListEntry { relativePath: string; size: number; isDir: boolean }
+
+/**
+ * Recursively list files under a directory, returning relative paths. Skips symlinks
+ * whose target is not under `fence`, and anything `skipTop` names at the top level.
+ */
+async function listRecursive(
+  root: string,
+  fence: string,
+  skipTop: (name: string, isDir: boolean) => boolean = () => false,
+  subdir = '',
+): Promise<ListEntry[]> {
+  const entries: ListEntry[] = [];
   const dirPath = subdir ? path.join(root, subdir) : root;
-  const resolvedRoot = path.resolve(root);
 
   let dirents: import('node:fs').Dirent[];
   try {
@@ -28,22 +53,22 @@ async function listRecursive(root: string, subdir: string = ''): Promise<{ relat
     throw err;
   }
 
-  for (const dirent of dirents) {
+  for (const dirent of dirents.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!subdir && skipTop(dirent.name, dirent.isDirectory())) continue;
     const rel = subdir ? path.join(subdir, dirent.name) : dirent.name;
     const fullPath = path.join(root, rel);
 
-    // Verify symlinks don't escape the workspace
+    // Skip symlinks that leave the fence, and broken ones
     try {
       const real = await fs.realpath(fullPath);
-      if (!real.startsWith(resolvedRoot + path.sep) && real !== resolvedRoot) continue;
+      if (!real.startsWith(fence + path.sep) && real !== fence) continue;
     } catch {
-      continue; // Skip broken symlinks
+      continue;
     }
 
     if (dirent.isDirectory()) {
       entries.push({ relativePath: rel, size: 0, isDir: true });
-      const children = await listRecursive(root, rel);
-      entries.push(...children);
+      entries.push(...await listRecursive(root, fence, skipTop, rel));
     } else {
       const stat = await fs.stat(fullPath);
       entries.push({ relativePath: rel, size: stat.size, isDir: false });
@@ -53,124 +78,278 @@ async function listRecursive(root: string, subdir: string = ''): Promise<{ relat
   return entries;
 }
 
+/** The root's entries from before per-account folders, recursively. */
+async function listLegacy(subPath = ''): Promise<ListEntry[]> {
+  const root = path.resolve(getWorkspaceDir());
+  const realRoot = await fs.realpath(root).catch(() => root);
+  const base = subPath ? resolveLegacyPath(subPath) : root;
+  if (subPath) await verifyLegacyPath(base);
+  // At the root, account folders are not legacy entries; a symlink is skipped when it
+  // leads into one, because the fence is the real root and the walk never descends
+  // through a top-level slug-shaped directory.
+  const entries = await listRecursive(base, realRoot, (name, isDir) => !subPath && isDir && isAccountFolderName(name));
+  const filtered: ListEntry[] = [];
+  for (const entry of entries) {
+    try {
+      await verifyLegacyPath(path.join(base, entry.relativePath));
+      filtered.push(entry);
+    } catch {
+      // a symlink into an account's folder
+    }
+  }
+  return filtered;
+}
+
 /** Format a size value for display. */
 function formatSize(size: number): string {
   if (size < 1024) return `${size} B`;
   return `${(size / 1024).toFixed(1)} KB`;
 }
 
+function formatTree(entries: ListEntry[]): string {
+  return entries.map(e => {
+    const indent = '  '.repeat(e.relativePath.split(path.sep).length - 1);
+    const suffix = e.isDir ? '/' : ` (${formatSize(e.size)})`;
+    return `${indent}- ${path.basename(e.relativePath)}${suffix}`;
+  }).join('\n');
+}
+
+function countLabel(entries: ListEntry[]): string {
+  const files = entries.filter(e => !e.isDir).length;
+  const dirs = entries.length - files;
+  return [
+    `${files} file${files !== 1 ? 's' : ''}`,
+    ...(dirs > 0 ? [`${dirs} director${dirs !== 1 ? 'ies' : 'y'}`] : []),
+  ].join(', ');
+}
+
+const LEGACY_HEADING = '### From before per-account folders';
+const LEGACY_NOTE = '_Not tied to any account. Read or delete them without `email`; `move` one with `email` to keep it in that account\'s folder._';
+
+function legacySection(entries: ListEntry[]): string {
+  if (entries.length === 0) return '';
+  return `\n\n${LEGACY_HEADING} (${countLabel(entries)})\n${LEGACY_NOTE}\n\n${formatTree(entries)}`;
+}
+
+/** The account a call names, or undefined. An `email` that is not an address throws. */
+function optionalAccount(params: Record<string, unknown>): string | undefined {
+  const email = params.email;
+  if (email === undefined || email === '') return undefined;
+  if (typeof email !== 'string') throw new Error('email must be an account address');
+  accountWorkspaceDir(email); // throws when it is not an address
+  return email;
+}
+
+function requireAccount(params: Record<string, unknown>, operation: string): string {
+  const account = optionalAccount(params);
+  if (!account) {
+    throw new Error(`email is required for ${operation}: workspace files are kept in a folder per account`);
+  }
+  return account;
+}
+
+/** A name to read: the account's (with the root fallback), or a root file when no account is named. */
+async function resolveRead(account: string | undefined, filename: string): Promise<WorkspaceRead> {
+  if (account) return resolveAccountRead(account, filename);
+  const legacy = resolveLegacyPath(filename);
+  await verifyLegacyPath(legacy);
+  return { path: legacy, legacy: true };
+}
+
+const LEGACY_MARK = ' _(from before per-account folders)_';
+
+async function handleList(params: Record<string, unknown>): Promise<HandlerResponse> {
+  const wsStatus = await ensureWorkspaceDir();
+  if (!wsStatus.valid) {
+    return { text: `Workspace invalid: ${wsStatus.warning}`, refs: { valid: false } };
+  }
+  const account = optionalAccount(params);
+  const subPath = params.path ? String(params.path) : '';
+
+  if (!account) {
+    const legacy = await listLegacy(subPath);
+    if (subPath) {
+      return {
+        text: `## ${sanitizePath(subPath)}/ (${countLabel(legacy)})${LEGACY_MARK}\n\n${formatTree(legacy)}`,
+        refs: { legacy: true, entries: legacy.map(e => e.relativePath) },
+      };
+    }
+    const root = path.resolve(getWorkspaceDir());
+    const known = new Map((await listAccounts()).map(a => [emailToSlug(a.email), a.email]));
+    const folders = await Promise.all((await listAccountFolders()).map(async (folder) => {
+      const entries = await listRecursive(path.join(root, folder), path.join(await fs.realpath(root), folder));
+      return { email: known.get(folder), folder, files: entries.filter(e => !e.isDir).length };
+    }));
+    const folderLines = folders.map(f =>
+      `- ${f.email ?? f.folder}/ (${f.files} file${f.files !== 1 ? 's' : ''})${f.email ? '' : ' _(no registered account)_'}`);
+    const summary = `${folders.length} account folder${folders.length !== 1 ? 's' : ''}` +
+      (legacy.length > 0 ? `, ${legacy.filter(e => !e.isDir).length} older files` : '');
+    return {
+      text: `## Workspace (${summary})\n\n**Path:** ${root}\n\n` +
+        (folderLines.length > 0 ? folderLines.join('\n') : '_No account folders yet._') +
+        '\n\n_Pass `email` to list one account\'s files._' +
+        legacySection(legacy),
+      refs: {
+        path: root,
+        accounts: folders,
+        legacy: legacy.map(e => e.relativePath),
+      },
+    };
+  }
+
+  const dir = accountWorkspaceDir(account);
+  let listRoot = dir;
+  if (subPath) {
+    listRoot = resolveAccountPath(account, subPath);
+    await verifyPathSafety(listRoot, dir);
+  }
+  const realDir = path.join(await fs.realpath(path.resolve(getWorkspaceDir())), path.basename(dir));
+  await verifyPathSafety(dir, dir);
+  const entries = await listRecursive(listRoot, realDir);
+  const legacy = subPath ? [] : await listLegacy();
+  const label = listRoot === dir ? `Workspace: ${account}` : `${account}: ${path.relative(dir, listRoot)}/`;
+
+  return {
+    text: `## ${label} (${entries.length === 0 ? 'empty' : countLabel(entries)})\n\n**Path:** ${listRoot}` +
+      (entries.length > 0 ? `\n\n${formatTree(entries)}` : '') +
+      legacySection(legacy),
+    refs: {
+      account,
+      count: entries.length,
+      files: entries.filter(e => !e.isDir).length,
+      directories: entries.filter(e => e.isDir).length,
+      path: listRoot,
+      entries: entries.map(e => e.relativePath),
+      legacy: legacy.map(e => e.relativePath),
+    },
+  };
+}
+
+async function handleRead(params: Record<string, unknown>): Promise<HandlerResponse> {
+  const filename = params.filename as string;
+  if (!filename) throw new Error('filename is required');
+  const account = optionalAccount(params);
+
+  const { path: filePath, legacy } = await resolveRead(account, filename);
+  const stat = await fs.stat(filePath);
+  const mark = legacy ? LEGACY_MARK : '';
+  const legacyRef = legacy ? { legacy: true } : {};
+
+  // Try image block first (up to 5MB)
+  const imageBlock = await buildImageBlockFromFile(filePath, filename);
+  if (imageBlock) {
+    return {
+      text: `## ${filename}${mark}\n\n**Path:** ${filePath}\n**Size:** ${stat.size} bytes\n\n_Image included inline below._`,
+      refs: { filename, path: filePath, size: stat.size, ...legacyRef },
+      content: [imageBlock],
+    };
+  }
+
+  if (stat.size > 100_000) {
+    return {
+      text: `File too large to return inline (${(stat.size / 1024).toFixed(1)} KB). Use the file path directly:${mark}\n\n**Path:** ${filePath}`,
+      refs: { filename, path: filePath, size: stat.size, ...legacyRef },
+    };
+  }
+
+  const buffer = await fs.readFile(filePath);
+
+  if (isTextFile(filename)) {
+    const content = buffer.toString('utf-8');
+    const safeContent = content.replace(/```/g, '` ` `');
+    return {
+      text: `## ${filename}${mark}\n\n\`\`\`\n${safeContent}\n\`\`\``,
+      refs: { filename, path: filePath, size: stat.size, content, ...legacyRef },
+    };
+  }
+
+  return {
+    text: `Binary file: **${filename}** (${(stat.size / 1024).toFixed(1)} KB)${mark}\n\n**Path:** ${filePath}`,
+    refs: { filename, path: filePath, size: stat.size, ...legacyRef },
+  };
+}
+
+async function handleDelete(params: Record<string, unknown>): Promise<HandlerResponse> {
+  const filename = params.filename as string;
+  if (!filename) throw new Error('filename is required');
+  const account = optionalAccount(params);
+
+  // With an account: a name in its folder, never the folder itself. Without: a root file
+  // from before per-account folders, never an account's folder.
+  let filePath: string;
+  let checkInside: (p: string) => Promise<void>;
+  if (account) {
+    const dir = accountWorkspaceDir(account);
+    filePath = resolveAccountPath(account, filename);
+    checkInside = (p) => verifyPathSafety(p, dir);
+  } else {
+    filePath = resolveLegacyPath(filename);
+    checkInside = (p) => verifyLegacyPath(p);
+  }
+  await checkInside(filePath);
+
+  const stat = await fs.lstat(filePath);
+
+  // If it's a symlink, just unlink it (don't follow)
+  if (stat.isSymbolicLink()) {
+    await fs.unlink(filePath);
+    return {
+      text: `Symlink deleted: **${filename}**`,
+      refs: { filename, status: 'deleted', type: 'symlink' },
+    };
+  }
+
+  if (stat.isDirectory()) {
+    // Verify no symlinks inside lead out of bounds before the recursive delete
+    const verifyTreeSafety = async (dir: string): Promise<void> => {
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        const entryPath = path.join(dir, entry.name);
+        try {
+          await checkInside(entryPath);
+        } catch {
+          throw new Error(`Cannot delete: "${entry.name}" links outside the folder it is in`);
+        }
+        if (entry.isDirectory() && !entry.isSymbolicLink()) {
+          await verifyTreeSafety(entryPath);
+        }
+      }
+    };
+    await verifyTreeSafety(filePath);
+
+    await fs.rm(filePath, { recursive: true });
+    return {
+      text: `Directory deleted: **${filename}/**`,
+      refs: { filename, status: 'deleted', type: 'directory' },
+    };
+  }
+
+  await fs.unlink(filePath);
+
+  return {
+    text: `File deleted: **${filename}**`,
+    refs: { filename, status: 'deleted', type: 'file' },
+  };
+}
+
 export async function handleWorkspace(params: Record<string, unknown>): Promise<HandlerResponse> {
   const operation = params.operation as string;
 
   switch (operation) {
-    case 'list': {
-      const wsStatus = await ensureWorkspaceDir();
-      if (!wsStatus.valid) {
-        return { text: `Workspace invalid: ${wsStatus.warning}`, refs: { valid: false } };
-      }
+    case 'list':
+      return handleList(params);
 
-      const dir = getWorkspaceDir();
-
-      // Optional subdirectory scope
-      let listRoot = dir;
-      if (params.path) {
-        const subPath = sanitizePath(String(params.path));
-        listRoot = path.join(dir, subPath);
-        await verifyPathSafety(listRoot);
-      }
-
-      const entries = await listRecursive(listRoot);
-
-      if (entries.length === 0) {
-        const label = listRoot === dir ? 'Workspace' : `${path.relative(dir, listRoot)}/`;
-        return {
-          text: `## ${label} (empty)\n\n**Path:** ${listRoot}`,
-          refs: { count: 0, path: listRoot },
-        };
-      }
-
-      const lines = entries.map(e => {
-        const indent = '  '.repeat(e.relativePath.split(path.sep).length - 1);
-        const label = path.basename(e.relativePath);
-        const suffix = e.isDir ? '/' : ` (${formatSize(e.size)})`;
-        return `${indent}- ${label}${suffix}`;
-      });
-
-      const fileCount = entries.filter(e => !e.isDir).length;
-      const dirCount = entries.filter(e => e.isDir).length;
-      const summary = [
-        `${fileCount} file${fileCount !== 1 ? 's' : ''}`,
-        ...(dirCount > 0 ? [`${dirCount} director${dirCount !== 1 ? 'ies' : 'y'}`] : []),
-      ].join(', ');
-
-      return {
-        text: `## Workspace (${summary})\n\n**Path:** ${listRoot}\n\n${lines.join('\n')}`,
-        refs: {
-          count: entries.length,
-          files: fileCount,
-          directories: dirCount,
-          path: listRoot,
-          entries: entries.map(e => e.relativePath),
-        },
-      };
-    }
-
-    case 'read': {
-      const filename = params.filename as string;
-      if (!filename) throw new Error('filename is required');
-
-      const filePath = resolveWorkspacePath(filename);
-      await verifyPathSafety(filePath);
-      const stat = await fs.stat(filePath);
-
-      // Try image block first (up to 5MB)
-      const imageBlock = await buildImageBlockFromFile(filePath, filename);
-      if (imageBlock) {
-        return {
-          text: `## ${filename}\n\n**Path:** ${filePath}\n**Size:** ${stat.size} bytes\n\n_Image included inline below._`,
-          refs: { filename, path: filePath, size: stat.size },
-          content: [imageBlock],
-        };
-      }
-
-      if (stat.size > 100_000) {
-        return {
-          text: `File too large to return inline (${(stat.size / 1024).toFixed(1)} KB). Use the file path directly:\n\n**Path:** ${filePath}`,
-          refs: { filename, path: filePath, size: stat.size },
-        };
-      }
-
-      const buffer = await fs.readFile(filePath);
-
-      if (isTextFile(filename)) {
-        const content = buffer.toString('utf-8');
-        const safeContent = content.replace(/```/g, '` ` `');
-        return {
-          text: `## ${filename}\n\n\`\`\`\n${safeContent}\n\`\`\``,
-          refs: { filename, path: filePath, size: stat.size, content },
-        };
-      }
-
-      return {
-        text: `Binary file: **${filename}** (${(stat.size / 1024).toFixed(1)} KB)\n\n**Path:** ${filePath}`,
-        refs: { filename, path: filePath, size: stat.size },
-      };
-    }
+    case 'read':
+      return handleRead(params);
 
     case 'write': {
       const filename = params.filename as string;
       const content = params.content as string;
       if (!filename) throw new Error('filename is required');
       if (content === undefined) throw new Error('content is required');
+      const account = requireAccount(params, 'write');
 
-      const wsStatus = await ensureWorkspaceDir();
-      if (!wsStatus.valid) {
-        throw new Error(`Workspace invalid: ${wsStatus.warning}`);
-      }
-
-      const filePath = resolveWorkspacePath(filename);
-      await verifyPathSafety(filePath);
-      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      const filePath = await prepareAccountWrite(account, filename);
       await fs.writeFile(filePath, content, 'utf-8');
 
       return {
@@ -179,76 +358,20 @@ export async function handleWorkspace(params: Record<string, unknown>): Promise<
       };
     }
 
-    case 'delete': {
-      const filename = params.filename as string;
-      if (!filename) throw new Error('filename is required');
-
-      const filePath = resolveWorkspacePath(filename);
-      await verifyPathSafety(filePath);
-
-      // Prevent deleting the workspace root itself
-      const wsRoot = path.resolve(getWorkspaceDir());
-      if (path.resolve(filePath) === wsRoot) {
-        throw new Error('Cannot delete the workspace root directory');
-      }
-
-      const stat = await fs.lstat(filePath);
-
-      // If it's a symlink, just unlink it (don't follow)
-      if (stat.isSymbolicLink()) {
-        await fs.unlink(filePath);
-        return {
-          text: `Symlink deleted: **${filename}**`,
-          refs: { filename, status: 'deleted', type: 'symlink' },
-        };
-      }
-
-      if (stat.isDirectory()) {
-        // Verify no symlinks inside escape the workspace before recursive delete
-        const resolvedRoot = path.resolve(getWorkspaceDir());
-        const verifyTreeSafety = async (dir: string): Promise<void> => {
-          const entries = await fs.readdir(dir, { withFileTypes: true });
-          for (const entry of entries) {
-            const entryPath = path.join(dir, entry.name);
-            const real = await fs.realpath(entryPath);
-            if (!real.startsWith(resolvedRoot + path.sep) && real !== resolvedRoot) {
-              throw new Error(`Cannot delete: "${entry.name}" links outside workspace`);
-            }
-            if (entry.isDirectory() && !entry.isSymbolicLink()) {
-              await verifyTreeSafety(entryPath);
-            }
-          }
-        };
-        await verifyTreeSafety(filePath);
-
-        await fs.rm(filePath, { recursive: true });
-        return {
-          text: `Directory deleted: **${filename}/**`,
-          refs: { filename, status: 'deleted', type: 'directory' },
-        };
-      }
-
-      await fs.unlink(filePath);
-
-      return {
-        text: `File deleted: **${filename}**`,
-        refs: { filename, status: 'deleted', type: 'file' },
-      };
-    }
+    case 'delete':
+      return handleDelete(params);
 
     case 'move': {
       const source = params.source as string;
       const destination = params.destination as string;
       if (!source) throw new Error('source is required');
       if (!destination) throw new Error('destination is required');
+      const account = requireAccount(params, 'move');
 
-      const srcPath = resolveWorkspacePath(source);
-      const destPath = resolveWorkspacePath(destination);
-      await verifyPathSafety(srcPath);
-      await verifyPathSafety(destPath);
-
-      // Ensure destination parent exists
-      await fs.mkdir(path.dirname(destPath), { recursive: true });
+      // The source may be a root file from before per-account folders: moving it adopts
+      // it into the account's folder.
+      const { path: srcPath } = await resolveAccountRead(account, source);
+      const destPath = await prepareAccountWrite(account, destination);
       await fs.rename(srcPath, destPath);
 
       return {
@@ -260,15 +383,12 @@ export async function handleWorkspace(params: Record<string, unknown>): Promise<
     case 'mkdir': {
       const dirName = (params.path as string) || (params.filename as string);
       if (!dirName) throw new Error('path is required');
+      const account = requireAccount(params, 'mkdir');
 
-      const wsStatus = await ensureWorkspaceDir();
-      if (!wsStatus.valid) {
-        throw new Error(`Workspace invalid: ${wsStatus.warning}`);
-      }
-
-      const dirPath = resolveWorkspacePath(dirName);
-      await verifyPathSafety(dirPath);
-      await fs.mkdir(dirPath, { recursive: true, mode: 0o755 });
+      const accountDir = await ensureAccountWorkspace(account);
+      const dirPath = resolveAccountPath(account, dirName);
+      await verifyPathSafety(dirPath, accountDir);
+      await fs.mkdir(dirPath, { recursive: true, mode: 0o700 });
 
       return {
         text: `Directory created: **${dirName}/**\n\n**Path:** ${dirPath}`,
@@ -279,14 +399,11 @@ export async function handleWorkspace(params: Record<string, unknown>): Promise<
     case 'compress': {
       const filename = params.filename as string;
       if (!filename) throw new Error('filename is required');
+      const account = requireAccount(params, 'compress');
 
-      const srcPath = resolveWorkspacePath(filename);
-      await verifyPathSafety(srcPath);
-
+      const { path: srcPath } = await resolveAccountRead(account, filename);
       const outputName = (params.destination as string) || `${filename}.gz`;
-      const destPath = resolveWorkspacePath(outputName);
-      await verifyPathSafety(destPath);
-      await fs.mkdir(path.dirname(destPath), { recursive: true });
+      const destPath = await prepareAccountWrite(account, outputName);
 
       const buffer = await fs.readFile(srcPath);
       const compressed = await promisify(gzip)(buffer);
@@ -314,18 +431,16 @@ export async function handleWorkspace(params: Record<string, unknown>): Promise<
     case 'decompress': {
       const filename = params.filename as string;
       if (!filename) throw new Error('filename is required');
+      const account = requireAccount(params, 'decompress');
 
-      const srcPath = resolveWorkspacePath(filename);
-      await verifyPathSafety(srcPath);
+      const { path: srcPath } = await resolveAccountRead(account, filename);
 
       // Default output: strip .gz extension, or append .out
       const defaultOutput = filename.endsWith('.gz')
         ? filename.slice(0, -3)
         : `${filename}.out`;
       const outputName = (params.destination as string) || defaultOutput;
-      const destPath = resolveWorkspacePath(outputName);
-      await verifyPathSafety(destPath);
-      await fs.mkdir(path.dirname(destPath), { recursive: true });
+      const destPath = await prepareAccountWrite(account, outputName);
 
       const buffer = await fs.readFile(srcPath);
       const decompressed = await promisify(gunzip)(buffer);

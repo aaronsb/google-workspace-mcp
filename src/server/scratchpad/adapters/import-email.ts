@@ -5,7 +5,7 @@
 
 import * as fs from 'node:fs/promises';
 import { call } from '../../../google/client.js';
-import { ensureWorkspaceDir, resolveWorkspacePath, verifyPathSafety } from '../../../executor/workspace.js';
+import { ensureAccountWorkspace, prepareAccountWrite } from '../../../executor/workspace.js';
 import { extractBodyFromPayload, extractAttachments } from '../../formatting/markdown.js';
 import type { HandlerResponse } from '../../handler.js';
 import type { ScratchpadManager } from '../manager.js';
@@ -42,10 +42,7 @@ export async function importEmail(
 
     // Check the workspace before changing the scratchpad, so a refused import changes nothing
     if (includeAttachments && payload?.parts && extractAttachments(payload.parts as unknown[]).length > 0) {
-      const wsStatus = await ensureWorkspaceDir();
-      if (!wsStatus.valid) {
-        throw new Error(`Workspace directory invalid: ${wsStatus.warning}`);
-      }
+      await ensureAccountWorkspace(email);
     }
 
     const lines = body.split('\n');
@@ -66,12 +63,11 @@ export async function importEmail(
             const base64Data = String(attData.data ?? '');
             if (!base64Data) continue;
 
-            // Decode and save to workspace (prefixed to avoid collisions)
+            // Decode and save to the account's workspace folder (prefixed to avoid collisions)
             const buffer = Buffer.from(base64Data, 'base64url');
             const shortId = scratchpadId.replace('sp-', '');
             const safeFilename = `${shortId}-${att.filename}`;
-            const filePath = resolveWorkspacePath(safeFilename);
-            await verifyPathSafety(filePath);
+            const filePath = await prepareAccountWrite(email, safeFilename);
             await fs.writeFile(filePath, buffer);
 
             // Register in scratchpad

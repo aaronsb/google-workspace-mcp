@@ -136,12 +136,10 @@ describeIf('live verification (real Google, through the real MCP entry point)', 
   it('drive upload: the bytes Google stores are the bytes we sent', async () => {
     const content = `adr-103 live check\n${'x'.repeat(5000)}\n`;
     const { writeFile, rm } = await import('node:fs/promises');
-    const { join } = await import('node:path');
-    const { getWorkspaceDir, ensureWorkspaceDir } = await import('../../executor/workspace.js');
+    const { prepareAccountWrite } = await import('../../executor/workspace.js');
 
-    await ensureWorkspaceDir();
     const filename = `adr-103-live-${Date.now()}.txt`;
-    const filePath = join(getWorkspaceDir(), filename);
+    const filePath = await prepareAccountWrite(email, filename);
     await writeFile(filePath, content);
     cleanup.push(() => rm(filePath, { force: true }));
 
@@ -160,13 +158,12 @@ describeIf('live verification (real Google, through the real MCP entry point)', 
   it('gmail send with an attachment: the draft Google stores carries the real bytes', async () => {
     const content = `attachment probe ${Date.now()}\n`;
     const { writeFile, rm } = await import('node:fs/promises');
-    const { join } = await import('node:path');
-    const { getWorkspaceDir, ensureWorkspaceDir } = await import('../../executor/workspace.js');
+    const { prepareAccountWrite } = await import('../../executor/workspace.js');
 
-    await ensureWorkspaceDir();
     const filename = `adr-103-attach-${Date.now()}.txt`;
-    await writeFile(join(getWorkspaceDir(), filename), content);
-    cleanup.push(() => rm(join(getWorkspaceDir(), filename), { force: true }));
+    const filePath = await prepareAccountWrite(email, filename);
+    await writeFile(filePath, content);
+    cleanup.push(() => rm(filePath, { force: true }));
 
     // An attachment forces a DRAFT — nothing is sent to anyone.
     const sent = await handleToolCall('manage_email', {

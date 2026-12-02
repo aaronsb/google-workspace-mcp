@@ -3,9 +3,7 @@
  * sendMail(..., { draft: true }) builds the MIME message and uploads it.
  */
 
-import * as path from 'node:path';
 import { sendMail } from '../../../services/gmail/mail.js';
-import { getWorkspaceDir } from '../../../executor/workspace.js';
 import type { HandlerResponse } from '../../handler.js';
 import type { ScratchpadManager } from '../manager.js';
 
@@ -33,12 +31,11 @@ export async function sendEmailDraft(
     };
   }
 
-  // Attach workspace files if the scratchpad has attachments. sendMail() takes
-  // workspace-relative names and resolves + path-checks them itself.
+  // The side-table holds resolved paths. sendMail() checks each is in the sending
+  // account's workspace folder (or a root file from before per-account folders).
   const attachments = scratchpads.getAttachments(scratchpadId);
-  const wsDir = getWorkspaceDir();
-  const attachmentNames = attachments
-    ? [...attachments.values()].filter(a => a.location).map(a => path.relative(wsDir, a.location))
+  const attachmentFiles = attachments
+    ? [...attachments.values()].filter(a => a.location).map(a => a.location)
     : [];
 
   try {
@@ -48,12 +45,12 @@ export async function sendEmailDraft(
       subject: subject || '(draft)',
       body: content,
       draft: true,
-      ...(attachmentNames.length > 0 ? { attachments: attachmentNames } : {}),
+      ...(attachmentFiles.length > 0 ? { attachmentFiles } : {}),
     });
 
     const draftId = data.id ?? 'unknown';
-    const attNote = attachmentNames.length > 0
-      ? `\n**Attachments:** ${attachmentNames.length}`
+    const attNote = attachmentFiles.length > 0
+      ? `\n**Attachments:** ${attachmentFiles.length}`
       : '';
     return {
       text: `Draft created.\n\n**Draft ID:** ${draftId}${to ? `\n**To:** ${to}` : ''}${subject ? `\n**Subject:** ${subject}` : ''}${attNote}`,

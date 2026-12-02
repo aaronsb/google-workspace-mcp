@@ -46,7 +46,7 @@ const handCodedSchemas: ToolSchema[] = [
   },
   {
     name: 'manage_workspace',
-    description: 'Manage files and directories in the workspace sandbox. Supports nested paths (e.g. "reports/q1/summary.csv"). The workspace is the exchange point for file operations (attachments, downloads, exports).',
+    description: 'Manage files and directories in the workspace sandbox. Each account has its own folder: attachments, downloads and exports land in the folder of the account that fetched them, and removing an account deletes its folder. Supports nested paths (e.g. "reports/q1/summary.csv").',
     inputSchema: {
       type: 'object',
       properties: {
@@ -55,6 +55,7 @@ const handCodedSchemas: ToolSchema[] = [
           enum: ['list', 'read', 'write', 'delete', 'move', 'mkdir', 'compress', 'decompress'],
           description: 'list: show files (recursive) | read: get file content | write: save content to file | delete: remove file or directory | move: move or rename a file/directory | mkdir: create a directory | compress: gzip a file | decompress: gunzip a file',
         },
+        email: { type: 'string', description: "The account whose workspace folder to work in. Required for write, move, mkdir, compress, decompress. For read, a name missing from the account's folder falls back to a file from before per-account folders. Omit it for list (every account folder, plus older files), and for read or delete of a file from before per-account folders." },
         filename: { type: 'string', description: 'File path, may include directories (for read, write, delete, compress, decompress). E.g. "reports/q1/summary.csv"' },
         content: { type: 'string', description: 'File content to write (for write)' },
         path: { type: 'string', description: 'Directory path (for list: scope to subdirectory, for mkdir: directory to create)' },
@@ -98,15 +99,15 @@ const handCodedSchemas: ToolSchema[] = [
         value: { description: 'For json_set, json_insert: value to set or insert (any JSON type)' },
         // attach
         source: { type: 'string', description: 'For attach: file source (workspace or drive). For import: resource type (doc, email, sheet, drive_file).' },
-        filename: { type: 'string', description: 'For attach (workspace source): filename in workspace' },
+        filename: { type: 'string', description: "For attach (workspace source): filename in the account's workspace folder" },
         fileId: { type: 'string', description: 'For attach (drive source): Drive file ID. The file is downloaded into the workspace at attach time.' },
-        email: { type: 'string', description: 'For attach (drive source): account that can read the Drive file' },
+        email: { type: 'string', description: 'For attach: the account whose workspace folder holds the file (workspace source), or that can read the Drive file (drive source)' },
         refId: { type: 'string', description: 'For detach: attachment reference ID (att-1, att-2, etc.)' },
         // import
         sourceParams: { type: 'object', description: 'For import: source-specific parameters (e.g., { documentId, mode } for doc, { messageId } for email)' },
         // send
         target: { type: 'string', enum: ['email', 'email_draft', 'doc_create', 'doc_write', 'workspace', 'sheet_write', 'calendar_event', 'task_create'], description: 'For send: delivery target' },
-        targetParams: { type: 'object', description: 'For send: target-specific parameters (e.g., { email, to, subject } for email, { filename } for workspace)' },
+        targetParams: { type: 'object', description: 'For send: target-specific parameters (e.g., { email, to, subject } for email, { email, filename } for workspace)' },
         keep: { type: 'boolean', description: 'For send: keep scratchpad after successful send (default: true)' },
       },
       required: ['operation'],

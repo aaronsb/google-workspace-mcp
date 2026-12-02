@@ -208,7 +208,7 @@ const suggestions: Record<string, Record<string, NextStep[]>> = {
       { description: 'Send as email', tool: 'manage_scratchpad', example: { operation: 'send', scratchpadId: '<scratchpadId>', target: 'email', targetParams: { email: '<email>', to: '<recipient>', subject: '<subject>' } } },
     ],
     send: [
-      { description: 'Send to another target', tool: 'manage_scratchpad', example: { operation: 'send', scratchpadId: '<scratchpadId>', target: 'workspace', targetParams: { filename: '<name>.md' } } },
+      { description: 'Send to another target', tool: 'manage_scratchpad', example: { operation: 'send', scratchpadId: '<scratchpadId>', target: 'workspace', targetParams: { email: '<email>', filename: '<name>.md' } } },
       { description: 'Discard scratchpad', tool: 'manage_scratchpad', example: { operation: 'discard', scratchpadId: '<scratchpadId>' } },
     ],
     import: [

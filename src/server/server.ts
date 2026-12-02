@@ -12,7 +12,7 @@ import { installRevocationHandling } from './account-disconnect.js';
 import { GoogleApiError } from '../google/errors.js';
 import { nextSteps } from './formatting/next-steps.js';
 import { manifest } from '../factory/registry.js';
-import { checkWorkspaceStatus } from '../executor/workspace.js';
+import { checkWorkspaceStatus, workspaceRootExposure } from '../executor/workspace.js';
 import { VERSION } from '../version.js';
 
 import {
@@ -93,6 +93,8 @@ export function createServer(): Server {
   // Before the token warmup, which is the first thing that can hear invalid_grant.
   installRevocationHandling();
   log(`startup: ${toolSchemas.length} tools loaded`);
+  const exposure = workspaceRootExposure();
+  if (exposure) log(exposure);
 
   const server = new Server(
     {
