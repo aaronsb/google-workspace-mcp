@@ -70,6 +70,8 @@ If the name is not in the account's folder, the reader falls back to a file of t
 
 Removal resolves the folder through the same function and deletes it recursively, after checking that it is a directory and not a symlink, that it sits directly under the workspace root, and that its name is exactly the account's slug. A missing folder is not an error. A folder that fails a check is left alone, and the removal response says it was not deleted and why. The response lists the folder among what was cleared. A leftover folder counts as something the server held for the account, so removing an address that has only a folder left succeeds.
 
+When Google refuses an account's refresh token (`invalid_grant`, ADR-205 section 2), the server discards the account's scratchpads and the files they own, but keeps the account's folder. The account stays registered and is usually re-authenticated: an OAuth app in Google's Testing mode sees its tokens expire every seven days, and deleting the user's downloads each week would cost more than it protects. Removing the account deletes the folder.
+
 ### 5. Files written before this release
 
 Files at the root stay where they are. Nothing records their account, so neither removal nor the server can attribute them. `manage_workspace list` shows them in a separate section as pre-dating per-account folders, and `manage_workspace read` and `delete` without an account act on them, so the user can read and delete them. Moving one into an account's folder adopts it.
