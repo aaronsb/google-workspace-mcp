@@ -171,6 +171,10 @@ accounts:
 - **Protect the configuration from the host agent** (file permissions, hash pinning, refusing to start when the file is writable). Rejected: the host that offers the server to an agent owns that boundary, and the server cannot enforce it against a process with the same user's shell.
 - **Make the default conservative now.** Deferred. Today's default is permissive, and changing it breaks existing deployments; the template makes a later change a one-file decision.
 
+## Note, 2026-12-02: draft-only-email covers Calendar and Drive email
+
+PR #230 gave calendar event writes (`create`, `quickAdd`, `update`, `delete`) a `sendUpdates` param defaulting to `all`, and Drive `share` an opt-in `notify`. Both make Google send email on the user's behalf, which the `draft-only-email` preset promises not to do. The current pre-handler policy now covers them: under the preset, an unstated `sendUpdates` becomes `none` and the response says guests were not emailed; an explicit `all` or `externalOnly`, and a share with `notify: true`, are refused with the way through. Granting access and adding guests are unchanged. This settles the email half of the share-rules probe: email those services send is outbound email and belongs to the preset. Whether sharing and invitations as such belong in method rules stays open. When decision 5 lands, the preset carries these as request checks on the calendar event methods and `drive.permissions.create`, as it does for forwarding filters.
+
 ## Revision note, 2026-10-27
 
 The first proposal checked every send, draft, share and invitation against a recipient allowlist resolved from the request. The operator's answers to its probes were recorded (`considered`, covering `draft-refusal` and `draft-default`), and on reflection the operator judged recipient checking too complex for a policy layer. Recipient allowlists moved to Alternatives Considered as deferred, and enforcement is by Google method with one body check for forwarding filters.
