@@ -217,6 +217,21 @@ export const readOnly: SafetyPolicy = {
  * check that blocks on its own uncertainty stops being a safety check and becomes an
  * outage — and the operations at issue are ones Google will independently refuse anyway.
  */
+/**
+ * Say why a credential could not be read, without repeating the error's message.
+ *
+ * The message can carry the file's own text: V8's JSON.parse errors quote a snippet of
+ * the input, which in a credential file is part of a refresh token or client secret, and
+ * a filesystem error names the file's path. stderr often ends up in an MCP client's log
+ * file, so this names only the kind of failure (#243).
+ */
+function credentialReadFailure(err: unknown): string {
+  if (err instanceof SyntaxError) return 'the credential file is not valid JSON';
+  const code = (err as { code?: unknown } | null)?.code;
+  if (typeof code === 'string') return code;
+  return err instanceof Error ? err.name : 'unknown error';
+}
+
 export const accountAccess: SafetyPolicy = {
   name: 'account-access',
   description: 'Refuse writes from a read-only account, naming the account and the fix',
@@ -238,7 +253,7 @@ export const accountAccess: SafetyPolicy = {
       // with no signal anywhere — the failure mode you least want to be quiet.
       process.stderr.write(
         `[google-workspace-mcp] safety: account-access NOT enforcing for ${ctx.account} — ` +
-        `could not read its credential (${err instanceof Error ? err.message : String(err)})\n`,
+        `could not read its credential (${credentialReadFailure(err)})\n`,
       );
       return { action: 'allow' };
     }

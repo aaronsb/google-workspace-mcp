@@ -178,6 +178,42 @@ describe('failing open', () => {
     expect(result.action).toBe('allow');
   });
 
+  describe('the stderr line it writes when it cannot read the credential', () => {
+    // A corrupt credential file reaches here as a JSON.parse error, and V8 quotes a
+    // snippet of the input in that message — here, part of a refresh token (#243).
+    const createContact = op({ service: 'contacts', googleService: 'people', resource: 'people.createContact', type: 'action' });
+    let written: string;
+    beforeEach(() => {
+      written = '';
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
+        written += String(chunk);
+        return true;
+      });
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it('never repeats the text of a corrupt credential file', async () => {
+      let parseError: unknown;
+      try { JSON.parse('{"refresh_token": TOKENTEXTabc}'); } catch (err) { parseError = err; }
+      expect(String((parseError as Error).message)).toContain('TOKENTEXT'); // the leak is real
+      readCredential.mockRejectedValue(parseError);
+
+      const result = await evaluatePolicies([], ctx('create'), 'people', createContact);
+
+      expect(result.action).toBe('allow');
+      expect(written).toContain('NOT enforcing for someone@example.com');
+      expect(written).toContain('not valid JSON');
+      expect(written).not.toContain('TOKENTEXT');
+    });
+
+    it('names a missing file by its error code', async () => {
+      readCredential.mockRejectedValue(Object.assign(new Error("ENOENT: no such file, open '/x/y.json'"), { code: 'ENOENT' }));
+      await evaluatePolicies([], ctx('create'), 'people', createContact);
+      expect(written).toContain('ENOENT');
+      expect(written).not.toContain('/x/y.json');
+    });
+  });
+
   it('allows when the credential lists no scopes at all', async () => {
     readCredential.mockResolvedValue({ scopes: [] });
     const result = await evaluatePolicies([], ctx('create'), 'people',
