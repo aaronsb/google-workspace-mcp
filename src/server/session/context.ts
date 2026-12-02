@@ -48,26 +48,33 @@ export async function sessionContext(
     lines.push(`- Accounts: ${accountList}`);
   }
 
-  // Email delta
+  // Email delta. A count the tracker could not read is unknown, and is not printed.
+  const unread = session.currentUnreadCount;
+  const baseline = session.baselineUnreadCount;
   if (session.unreadCountStale) {
     lines.push('- Inbox unread count may be stale after a recent change; no unread delta is shown.');
+  } else if (unread === null || baseline === null) {
+    lines.push('- Inbox unread count is unavailable; no unread delta is shown.');
   } else {
-    const delta = session.currentUnreadCount - session.baselineUnreadCount;
+    const counts = session.currentTodayEmailCount === null
+      ? `${unread} unread`
+      : `${unread} unread, ${session.currentTodayEmailCount} today`;
+    const delta = unread - baseline;
     if (delta > 0) {
-      lines.push(`- ${delta} new unread email${delta !== 1 ? 's' : ''} since session start (${session.currentUnreadCount} unread, ${session.currentTodayEmailCount} today)`);
+      lines.push(`- ${delta} new unread email${delta !== 1 ? 's' : ''} since session start (${counts})`);
     } else if (delta < 0) {
       const abs = Math.abs(delta);
-      lines.push(`- ${abs} fewer unread since session start (${session.currentUnreadCount} unread, ${session.currentTodayEmailCount} today)`);
+      lines.push(`- ${abs} fewer unread since session start (${counts})`);
     } else {
-      lines.push(`- No new unread emails since session start (${session.currentUnreadCount} unread, ${session.currentTodayEmailCount} today)`);
+      lines.push(`- No new unread emails since session start (${counts})`);
     }
   }
 
-  // Next event
+  // Next event. When the calendar read failed there is nothing to say about it.
   if (session.nextEvent) {
     const label = formatEventTime(session.nextEvent.startTime);
     lines.push(`- Next: "${session.nextEvent.summary}" ${label}`);
-  } else {
+  } else if (session.nextEvent === null) {
     lines.push('- No more events today');
   }
 

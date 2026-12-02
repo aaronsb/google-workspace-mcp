@@ -34,6 +34,8 @@ import { handleAccounts } from '../../server/handlers/accounts.js';
 import { credentialPath, disconnectedRecordPath } from '../../executor/paths.js';
 import { getScratchpadManager } from '../../server/scratchpad/handler.js';
 import { getSessionTracker, sessionContext } from '../../server/session/index.js';
+import { handleToolCall } from '../../server/handler.js';
+import { call } from '../../google/client.js';
 
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -553,5 +555,60 @@ describe('manage_accounts on a disconnected account', () => {
     await handleAccounts({ operation: 'remove', email: 'orphan@example.com' });
 
     await expect(fs.access(disconnectedRecordPath('orphan@example.com'))).rejects.toThrow();
+  });
+});
+
+// Observed live: remove an account, then re-authenticate it with its email. The
+// authenticate call used to run the session baseline for the account before the browser
+// step stored a credential; every read failed and the tracker kept the failures as 0, so
+// each later response said "0 unread" for an inbox of tens of thousands.
+describe('removing an account and authenticating it again, through tool calls', () => {
+  const originalEnv = { ...process.env };
+  const mockFlow = vi.mocked(runOAuthFlow);
+  const mockCall = vi.mocked(call);
+
+  beforeEach(() => {
+    process.env.GOOGLE_CLIENT_ID = 'client-id';
+    process.env.GOOGLE_CLIENT_SECRET = 'client-secret';
+    mockFlow.mockReset();
+    mockFlow.mockImplementation(async (_id, _secret, scopes) => ({
+      email: GONE, accessToken: 'access-new', refreshToken: 'refresh-new', expiresIn: 3600, scopes,
+    }));
+    // A read reaches Google only with a token for the account, as the real client does.
+    mockCall.mockImplementation((async (_svc: string, method: string, params: Record<string, unknown>, opts: { account: string }) => {
+      await getAccessToken(opts.account);
+      if (method === 'users.labels.get') return { id: 'INBOX', messagesUnread: 80000 };
+      if (method === 'users.messages.list') {
+        const ids = String(params.q).startsWith('after:') ? 30 : 0;
+        return { messages: Array.from({ length: ids }, (_, i) => ({ id: `m${i}` })) };
+      }
+      if (method === 'events.list') return { items: [] };
+      return {};
+    }) as unknown as typeof call);
+  });
+
+  afterEach(() => {
+    process.env.GOOGLE_CLIENT_ID = originalEnv.GOOGLE_CLIENT_ID;
+    process.env.GOOGLE_CLIENT_SECRET = originalEnv.GOOGLE_CLIENT_SECRET;
+    mockCall.mockReset();
+    mockCall.mockResolvedValue({});
+  });
+
+  it('ends with the real counts for the account, not zeros', async () => {
+    await addAccount(GONE, 'personal');
+    await saveCredential(GONE, credentialFor('refresh-gone'));
+    expect((await handleToolCall('manage_email', { operation: 'triage', email: GONE })).text)
+      .toContain('(80000 unread, 30 today)');
+
+    await handleToolCall('manage_accounts', { operation: 'remove', email: GONE });
+    const auth = await handleToolCall('manage_accounts', { operation: 'authenticate', email: GONE });
+    expect(auth.refs.status).toBe('success');
+
+    const after = await handleToolCall('manage_email', { operation: 'triage', email: GONE });
+    expect(after.text).toContain('No new unread emails since session start (80000 unread, 30 today)');
+    expect(after.text).not.toMatch(/\b0 unread\b/);
+    expect(getSessionTracker().getContext(GONE)).toMatchObject({
+      baselineUnreadCount: 80000, baselineTodayEmailCount: 30,
+    });
   });
 });

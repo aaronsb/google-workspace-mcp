@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../accounts/registry.js', () => ({
   listAccounts: vi.fn().mockResolvedValue([]),
 }));
+vi.mock('../../../google/client.js');
+import { mockCall } from '../handlers/__mocks__/client.js';
 import { sessionContext } from '../../../server/session/context.js';
 import { SessionTracker } from '../../../server/session/tracker.js';
 import type { AccountSession } from '../../../server/session/tracker.js';
@@ -96,6 +98,71 @@ describe('sessionContext', () => {
     expect(result).toContain('no unread delta is shown');
     expect(result).not.toContain('8 unread');
     expect(result).not.toContain('fewer unread since session start');
+  });
+
+  it('says the unread count is unavailable when its read failed, never 0 unread', async () => {
+    mockCall.mockReset();
+    mockCall.mockRejectedValueOnce(new Error('No stored credential for u@t.com'))  // unread
+      .mockRejectedValueOnce(new Error('No stored credential for u@t.com'))        // today
+      .mockResolvedValueOnce({ items: [] });                                        // calendar
+    const tracker = new SessionTracker();
+    await tracker.ensureBaseline('u@t.com', 1);
+
+    const result = await sessionContext('manage_email', 'u@t.com', tracker);
+
+    expect(result).toContain('Inbox unread count is unavailable; no unread delta is shown.');
+    expect(result).not.toMatch(/\b0 unread\b/);
+    expect(result).not.toMatch(/\b0 today\b/);
+    expect(result).not.toContain('since session start');
+  });
+
+  it('shows no context at all when every read failed', async () => {
+    mockCall.mockReset();
+    mockCall.mockRejectedValue(new Error('No stored credential for u@t.com'));
+    const tracker = new SessionTracker();
+    await tracker.ensureBaseline('u@t.com', 1);
+
+    const result = await sessionContext('manage_email', 'u@t.com', tracker);
+
+    expect(result).not.toMatch(/\b0 unread\b/);
+    expect(result).not.toContain('No more events today');
+  });
+
+  it('leaves out the today count when only its read failed', async () => {
+    mockCall.mockReset();
+    mockCall.mockResolvedValueOnce({ id: 'INBOX', messagesUnread: 80000 })
+      .mockRejectedValueOnce(new Error('quota exceeded'))
+      .mockResolvedValueOnce({ items: [] });
+    const tracker = new SessionTracker();
+    await tracker.ensureBaseline('u@t.com', 1);
+
+    const result = await sessionContext('manage_email', 'u@t.com', tracker);
+
+    expect(result).toContain('No new unread emails since session start (80000 unread)');
+    expect(result).not.toContain('today)');
+  });
+
+  it('shows 0 unread when Google answers 0', async () => {
+    mockCall.mockReset();
+    mockCall.mockResolvedValueOnce({ id: 'INBOX', messagesUnread: 0 })
+      .mockResolvedValueOnce({ messages: [] })
+      .mockResolvedValueOnce({ items: [] });
+    const tracker = new SessionTracker();
+    await tracker.ensureBaseline('u@t.com', 1);
+
+    const result = await sessionContext('manage_email', 'u@t.com', tracker);
+
+    expect(result).toContain('No new unread emails since session start (0 unread, 0 today)');
+    expect(result).toContain('No more events today');
+  });
+
+  it('says nothing about the next event when the calendar read failed', async () => {
+    const tracker = trackerWith('u@t.com', baseSession({ nextEvent: undefined }));
+
+    const result = await sessionContext('manage_email', 'u@t.com', tracker);
+
+    expect(result).not.toContain('No more events today');
+    expect(result).not.toContain('Next:');
   });
 
   it('shows next event with relative time', async () => {

@@ -60,20 +60,68 @@ describe('SessionTracker', () => {
       expect(mockCall.mock.calls.length).toBe(callCount);
     });
 
-    it('handles partial API failures gracefully', async () => {
+    it('records a count whose read failed as unknown, not 0, and reads it again next call', async () => {
       mockCall
-        .mockResolvedValueOnce(unread(5))   // unread ok
-        .mockRejectedValueOnce(new Error('quota exceeded'))                                 // today fails
-        .mockResolvedValueOnce({ items: [] });                             // calendar ok
+        .mockResolvedValueOnce(unread(5))                       // unread ok
+        .mockRejectedValueOnce(new Error('quota exceeded'))     // today fails
+        .mockResolvedValueOnce({ items: [] });                  // calendar ok
 
       await tracker.ensureBaseline('user@test.com', 1);
 
-      const ctx = tracker.getContext('user@test.com');
-      expect(ctx).toBeDefined();
-      expect(ctx!.baselineUnreadCount).toBe(5);
-      expect(ctx!.baselineTodayEmailCount).toBe(0); // fallback
-      expect(ctx!.nextEvent).toBeNull();
-      expect(ctx!.initialized).toBe(true);
+      const ctx = tracker.getContext('user@test.com')!;
+      expect(ctx.baselineUnreadCount).toBe(5);
+      expect(ctx.baselineTodayEmailCount).toBeNull();
+      expect(ctx.currentTodayEmailCount).toBeNull();
+      expect(ctx.nextEvent).toBeNull(); // read, and no event is left today
+
+      // Only the missing count is read again; the unread baseline is kept.
+      mockCall.mockResolvedValueOnce(today(12));
+      await tracker.ensureBaseline('user@test.com', 2);
+
+      expect(mockCall.mock.calls.slice(3).map(c => c[1])).toEqual(['users.messages.list']);
+      expect(ctx.baselineUnreadCount).toBe(5);
+      expect(ctx.baselineTodayEmailCount).toBe(12);
+      expect(ctx.currentTodayEmailCount).toBe(12);
+    });
+
+    it('holds no counts when every baseline read fails, and captures them on the next call', async () => {
+      mockCall.mockRejectedValue(new Error('No stored credential for user@test.com'));
+
+      await tracker.ensureBaseline('user@test.com', 1);
+
+      const failed = tracker.getContext('user@test.com');
+      expect(failed?.baselineUnreadCount).not.toBe(0);
+      expect(failed?.currentUnreadCount).not.toBe(0);
+      expect(failed?.baselineTodayEmailCount).not.toBe(0);
+
+      mockCall.mockReset();
+      mockCall
+        .mockResolvedValueOnce(unread(80000))
+        .mockResolvedValueOnce(today(30))
+        .mockResolvedValueOnce({ items: [] });
+      await tracker.ensureBaseline('user@test.com', 2);
+
+      const ctx = tracker.getContext('user@test.com')!;
+      expect(ctx.baselineUnreadCount).toBe(80000);
+      expect(ctx.currentUnreadCount).toBe(80000);
+      expect(ctx.baselineTodayEmailCount).toBe(30);
+      expect(ctx.currentTodayEmailCount).toBe(30);
+    });
+
+    it('records a read that returns 0 as 0, and does not read it again', async () => {
+      mockCall
+        .mockResolvedValueOnce(unread(0))
+        .mockResolvedValueOnce(today(0))
+        .mockResolvedValueOnce({ items: [] });
+
+      await tracker.ensureBaseline('user@test.com', 1);
+      await tracker.ensureBaseline('user@test.com', 2);
+
+      const ctx = tracker.getContext('user@test.com')!;
+      expect(ctx.baselineUnreadCount).toBe(0);
+      expect(ctx.currentUnreadCount).toBe(0);
+      expect(ctx.baselineTodayEmailCount).toBe(0);
+      expect(mockCall).toHaveBeenCalledTimes(3);
     });
 
     it('tracks accounts independently', async () => {

@@ -92,6 +92,6 @@ describe('session counts', () => {
     const s = tracker.getContext(ACCOUNT)!;
     expect(s.currentUnreadCount).toBe(104);
     expect(s.baselineUnreadCount).toBe(100);                              // baseline holds
-    expect(s.currentUnreadCount - s.baselineUnreadCount).toBe(4);        // and the delta moves
+    expect(s.currentUnreadCount! - s.baselineUnreadCount!).toBe(4);      // and the delta moves
   });
 });

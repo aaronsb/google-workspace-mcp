@@ -3,7 +3,8 @@
  *
  * Captures baseline workspace counters on first use per account,
  * refreshes periodically via fire-and-forget, and exposes current
- * deltas for context injection.
+ * deltas for context injection. A counter Google did not return is
+ * held as unknown, and the baseline read is retried on the next call.
  *
  * Refresh is gated by epoch distance — only polls Google APIs when
  * at least REFRESH_EPOCH_INTERVAL tool calls have elapsed since the
@@ -20,15 +21,26 @@ export interface NextEvent {
   startTime: string;
 }
 
+/**
+ * What the tracker holds for one account. A count is `null` when Google did not answer
+ * the read for it: unknown, never zero. A failed read reported as 0 tells the agent the
+ * inbox is empty, and once it became the baseline every later delta was measured from it.
+ */
 export interface AccountSession {
-  baselineUnreadCount: number;
-  currentUnreadCount: number;
-  baselineTodayEmailCount: number;
-  currentTodayEmailCount: number;
-  nextEvent: NextEvent | null;
+  baselineUnreadCount: number | null;
+  currentUnreadCount: number | null;
+  baselineTodayEmailCount: number | null;
+  currentTodayEmailCount: number | null;
+  /** `null` when no event is left today; `undefined` when the calendar read failed. */
+  nextEvent: NextEvent | null | undefined;
   lastRefreshedEpoch: number;
   unreadCountStale: boolean;
   initialized: boolean;
+}
+
+/** Whether both baseline counts were read. Until they are, each call reads them again. */
+export function baselineCaptured(session: AccountSession): boolean {
+  return session.baselineUnreadCount !== null && session.baselineTodayEmailCount !== null;
 }
 
 /** Format today's date as YYYY/MM/DD for Gmail search queries. */
@@ -108,27 +120,60 @@ export class SessionTracker {
   private sessions = new Map<string, AccountSession>();
   private unreadRefreshVersions = new Map<string, number>();
 
-  /** Capture baseline on first call per account. Blocks until complete. */
+  /**
+   * Capture the baseline counts for an account. Blocks until the reads settle.
+   *
+   * A read that fails leaves its value unknown, and the baseline is not captured until
+   * both counts are known: the next call for the account reads the missing values again.
+   * Recording a failure as 0 made the baseline false for the rest of the session, as when
+   * an account was read before its credential was stored.
+   */
   async ensureBaseline(email: string, epoch: number): Promise<void> {
-    if (this.sessions.has(email)) return;
+    const existing = this.sessions.get(email);
+    if (existing && baselineCaptured(existing)) return;
 
     try {
       const [unread, today, nextEvt] = await Promise.allSettled([
-        fetchUnreadCount(email),
-        fetchTodayEmailCount(email),
-        fetchNextEvent(email),
+        existing?.baselineUnreadCount != null ? Promise.resolve(null) : fetchUnreadCount(email),
+        existing?.baselineTodayEmailCount != null ? Promise.resolve(null) : fetchTodayEmailCount(email),
+        existing && existing.nextEvent !== undefined ? Promise.resolve(undefined) : fetchNextEvent(email),
       ]);
 
-      const session: AccountSession = {
-        baselineUnreadCount: unread.status === 'fulfilled' ? unread.value : 0,
-        currentUnreadCount: unread.status === 'fulfilled' ? unread.value : 0,
-        baselineTodayEmailCount: today.status === 'fulfilled' ? today.value : 0,
-        currentTodayEmailCount: today.status === 'fulfilled' ? today.value : 0,
-        nextEvent: nextEvt.status === 'fulfilled' ? nextEvt.value : null,
+      // The account was forgotten while these reads ran: keep nothing for it.
+      if (existing && this.sessions.get(email) !== existing) return;
+
+      // A concurrent call may have stored the account's state while these reads ran;
+      // fill in what it still lacks rather than replace it.
+      const session: AccountSession = this.sessions.get(email) ?? {
+        baselineUnreadCount: null,
+        currentUnreadCount: null,
+        baselineTodayEmailCount: null,
+        currentTodayEmailCount: null,
+        nextEvent: undefined,
         lastRefreshedEpoch: epoch,
         unreadCountStale: false,
         initialized: true,
       };
+
+      if (unread.status === 'fulfilled' && unread.value !== null && session.baselineUnreadCount === null) {
+        session.baselineUnreadCount = unread.value;
+        session.currentUnreadCount = unread.value;
+        session.unreadCountStale = false;
+      }
+      if (today.status === 'fulfilled' && today.value !== null && session.baselineTodayEmailCount === null) {
+        session.baselineTodayEmailCount = today.value;
+        session.currentTodayEmailCount = today.value;
+      }
+      if (nextEvt.status === 'fulfilled' && nextEvt.value !== undefined && session.nextEvent === undefined) {
+        session.nextEvent = nextEvt.value;
+      }
+
+      // Nothing was read: hold no state, so the response shows no context at all.
+      if (
+        session.baselineUnreadCount === null
+        && session.baselineTodayEmailCount === null
+        && session.nextEvent === undefined
+      ) return;
 
       this.sessions.set(email, session);
     } catch (err) {
@@ -141,7 +186,8 @@ export class SessionTracker {
   /** Fire-and-forget async refresh, gated by epoch staleness. Never throws. */
   refresh(email: string, epoch: number): void {
     const session = this.sessions.get(email);
-    if (!session?.initialized) return;
+    // Until the baseline is captured, ensureBaseline reads the counts on each call.
+    if (!session?.initialized || !baselineCaptured(session)) return;
     if (epoch - session.lastRefreshedEpoch < REFRESH_EPOCH_INTERVAL) return;
     void this._doRefresh(email, epoch);
   }
@@ -149,7 +195,9 @@ export class SessionTracker {
   /** Refresh the inbox-unread count immediately after a write that may change it. */
   async refreshUnreadCount(email: string): Promise<void> {
     const session = this.sessions.get(email);
-    if (!session?.initialized) return;
+    // With no baseline there is no delta to keep current; the next baseline read takes
+    // the count as it is after the write.
+    if (!session?.initialized || session.baselineUnreadCount === null) return;
 
     const version = (this.unreadRefreshVersions.get(email) ?? 0) + 1;
     this.unreadRefreshVersions.set(email, version);
