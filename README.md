@@ -220,21 +220,30 @@ On November 24, 2026 Google published the [Workspace AI Tools Addendum](https://
 
 > You may not "Retain any user data obtained via GWS Access Tools or any Google Technical Information after you have disconnected the GWS Access Tool or revoked its access to the GWS Access Point(s);"
 
+For that and the other activities the Addendum's Item 2 lists, its Item 3 says:
+
 > "Google may immediately (1) restrict or remove the GWS Access Tool’s access to the GWS Access Point(s) and corresponding GWS Service(s); or (2) suspend or terminate your access to or use of the GWS Access Point(s) or corresponding GWS Service(s), as necessary in Google’s determination to stop the activity."
 
-Google's [quota usage tiers](https://developers.google.com/workspace/guides/quota-usage-tiers) page says how it enforces the MCP requirement, and where it does not apply:
+Google's [quota usage tiers](https://developers.google.com/workspace/guides/quota-usage-tiers) page says how it enforces the MCP requirement, and where it does not apply. In its section "Tier and billing policies":
 
 > "Starting February 1, 2027, external AI agents or similar access tools that call Google Workspace REST APIs directly instead of MCP are limited to Standard Tier quotas, regardless of the tier selected."
 
-> "Internal agentic use cases aren't required to use MCP." … "This exception applies only to projects used by users within the same Google Workspace organization"
+> "Internal agentic use cases aren't required to use MCP."
+
+In its section "Usage tiers" the page describes a separate quota designation, the internal-use exception, which a Workspace super administrator enrolls a project in:
+
+> "This exception applies only to projects used by users within the same Google Workspace organization that don't share their API or MCP access directly with third-party services."
 
 ### How we read it
 
 - The project ships no OAuth client, and Google's [API Terms](https://developers.google.com/terms) say "Developer credentials may not be embedded in open source projects." You create your own client, so you are the developer these terms bind.
 - The server calls the Workspace REST APIs directly. It does not disguise itself: requests go out under your own OAuth client, with nothing that masks what drives them.
-- Google offers no MCP server for Meet, so Meet access through this server cannot use one.
-- The Addendum states no exemption for self-hosted or individual use. Google's quota page exempts internal use within one Workspace organization, enrolled by a super administrator.
-- Google describes the technical enforcement as REST quota limits from February 1, 2027.
+- Meet and People (contacts) are not on Google's list of its MCP servers, so as far as we know their access through this server has no Google MCP to use.
+- The Addendum states no exemption for self-hosted or individual use. The quota page exempts "internal agentic use cases" from MCP without defining "internal", and its internal-use exception excludes projects that share API access directly with third-party services. That condition is likely to bear on you if you run this server in a hosted AI client.
+- Google describes the technical enforcement as REST quota limits from February 1, 2027. The API Terms separately let Google suspend access "if we reasonably believe that you are in violation of the Terms", and we read the Addendum as part of those Terms.
+- Google asks developers to select "Use this client for an AI-powered agent" (is_agentic) "on OAuth 2.0 clients used by AI agents"; the project has not decided what to recommend about it.
+
+What the server keeps today: your refresh token, in a plain JSON file with mode 0600, which the maintainer chose over encryption or an OS keychain; and the files it downloads for you, in the workspace folder (see [Where your data lives](#where-your-data-lives)). In releases before v4.10.0, removing an account deletes the local credential but does not revoke access at Google; you can revoke it at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). The planned v4.10.0 release changes removal to revoke access and clear local data.
 
 Whether to run this server under these terms is your decision. This is the project's reading, not legal advice. The sources, the full quotes and the open questions are in [ADR-204](docs/architecture/auth/ADR-204-googles-terms-for-ai-tools-november-2026.md).
 
