@@ -14,8 +14,8 @@ Thank you for your interest in contributing to the Google Workspace MCP project!
 
 3. Set up Google Cloud OAuth credentials:
    - Create OAuth 2.0 credentials in Google Cloud Console
-   - **Important**: Choose "Web application" type (not Desktop)
-   - Set redirect URI to: `http://localhost:8080`
+   - **Important**: Choose "Desktop app" type (not Web application)
+   - Enable the APIs you want to use, as listed in the README's [Install](README.md#install) section
    - Note your Client ID and Client Secret
 
 4. Run the server with your Google API credentials:
@@ -26,8 +26,8 @@ Thank you for your interest in contributing to the Google Workspace MCP project!
    ```
 
 **Key Development Notes**:
-- OAuth credentials must be "Web application" type with `http://localhost:8080` redirect URI
-- The callback server automatically starts when the OAuth client initializes
+- OAuth credentials must be "Desktop app" type; no redirect URI needs to be registered
+- The callback server starts on `127.0.0.1`, on a random port, when you authenticate an account, and stops once the browser callback arrives
 
 ## Development Workflow
 
