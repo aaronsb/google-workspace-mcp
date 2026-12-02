@@ -1,7 +1,8 @@
-import { listAccounts, removeAccount, authenticateAndAddAccount, type Account } from '../../accounts/registry.js';
+import { listAccounts, authenticateAndAddAccount, type Account } from '../../accounts/registry.js';
 import { checkAccountStatus, reauthWithServices } from '../../accounts/auth.js';
-import { scopesForServices, ALL_SERVICES, type AccessLevel } from '../../accounts/oauth.js';
+import { scopesForServices, ALL_SERVICES, GOOGLE_PERMISSIONS_URL, type AccessLevel } from '../../accounts/oauth.js';
 import { getAccessToken, invalidateToken } from '../../accounts/token-service.js';
+import { disconnectAccount, type DisconnectResult } from '../account-disconnect.js';
 import { nextSteps } from '../formatting/next-steps.js';
 import { getActivePolicies } from '../../factory/safety.js';
 import { manifest } from '../../factory/registry.js';
@@ -69,6 +70,30 @@ function formatStatus(status: { email: string; tokenValid: boolean; scopes: stri
       stillAllowWrites: status.stillAllowWrites ?? [],
     },
   };
+}
+
+/** Say what removing an account did: at Google, and on this machine. */
+function formatRemoval(result: DisconnectResult): string {
+  const google = result.revocation.revoked
+    ? '- Access revoked at Google.'
+    : `- Revocation at Google did not go through: ${result.revocation.reason}. ` +
+      `The grant may still be active; remove this app's access at ${GOOGLE_PERMISSIONS_URL}.`;
+
+  const cleared: string[] = [];
+  if (result.removedCredential) cleared.push('stored credential');
+  if (result.removedRegistryEntry) cleared.push('account registry entry');
+  cleared.push('cached access token');
+  if (result.discardedScratchpads > 0) {
+    cleared.push(`${result.discardedScratchpads} scratchpad${result.discardedScratchpads === 1 ? '' : 's'} bound to this account`);
+  }
+  cleared.push('session context');
+
+  return [
+    `Account removed: ${result.email}`,
+    '',
+    google,
+    `- Local data cleared: ${cleared.join(', ')}.`,
+  ].join('\n');
 }
 
 /**
@@ -220,10 +245,16 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
     case 'remove': {
       const email = params.email as string;
       if (!email) throw new Error('email is required for remove');
-      await removeAccount(email);
+      const result = await disconnectAccount(email);
       return {
-        text: `Account removed: ${email}` + nextSteps('accounts', 'remove'),
-        refs: { status: 'removed', email },
+        text: formatRemoval(result) + nextSteps('accounts', 'remove'),
+        refs: {
+          status: 'removed',
+          email,
+          revoked: result.revocation.revoked,
+          ...(result.revocation.revoked ? {} : { revokeError: result.revocation.reason }),
+          discardedScratchpads: result.discardedScratchpads,
+        },
       };
     }
 

@@ -175,6 +175,15 @@ export class SessionTracker {
     return this.sessions.get(email);
   }
 
+  /**
+   * Drop everything held for one account: its counts and its next event. Called when
+   * the account is removed or Google revokes its access.
+   */
+  forget(email: string): void {
+    this.sessions.delete(email);
+    this.unreadRefreshVersions.delete(email);
+  }
+
   /** Clear all state (for testing). */
   reset(): void {
     this.sessions.clear();

@@ -14,6 +14,13 @@ const cache = new Map<string, CachedToken>();
 /** In-flight refresh promises — deduplicates concurrent requests for the same account. */
 const inflight = new Map<string, Promise<string>>();
 
+/**
+ * Bumped by every invalidation. A refresh caches its token only if the account's
+ * generation is the one it started under, so a refresh that lands after the account was
+ * removed or invalidated does not put a token back in the cache.
+ */
+const generations = new Map<string, number>();
+
 export class TokenRefreshError extends Error {
   constructor(
     message: string,
@@ -51,6 +58,7 @@ export async function getAccessToken(email: string): Promise<string> {
 }
 
 async function refreshAccessToken(email: string): Promise<string> {
+  const generation = generations.get(email) ?? 0;
   const credential = await readCredential(email);
 
   const response = await fetch(GOOGLE_TOKEN_URL, {
@@ -89,18 +97,25 @@ async function refreshAccessToken(email: string): Promise<string> {
     expires_in: number;
   };
 
-  cache.set(email, {
-    accessToken: data.access_token,
-    expiresAt: Date.now() + (data.expires_in * 1000),
-  });
+  if ((generations.get(email) ?? 0) === generation) {
+    cache.set(email, {
+      accessToken: data.access_token,
+      expiresAt: Date.now() + (data.expires_in * 1000),
+    });
+  }
 
   return data.access_token;
 }
 
-/** Evict a cached token — forces next getAccessToken to refresh. */
+/**
+ * Evict a cached token and any refresh in flight, so the next getAccessToken reads the
+ * stored credential again. A refresh already in flight still answers its own caller but
+ * does not cache what it got.
+ */
 export function invalidateToken(email: string): void {
   cache.delete(email);
   inflight.delete(email);
+  generations.set(email, (generations.get(email) ?? 0) + 1);
 }
 
 /** Prefetch tokens for all given accounts (fire-and-forget, logs errors). */
@@ -123,4 +138,5 @@ export async function warmTokenCache(emails: string[]): Promise<void> {
 export function _clearCache(): void {
   cache.clear();
   inflight.clear();
+  generations.clear();
 }

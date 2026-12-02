@@ -571,6 +571,24 @@ export class ScratchpadManager {
     return this.scratchpads.delete(id);
   }
 
+  /**
+   * Discard every scratchpad whose live binding names the account, and return how many
+   * went. Called when the account is removed or Google revokes its access.
+   *
+   * Only a live binding records an account. A scratchpad filled by an import with no
+   * binding does not say where its content came from, so it is not found here.
+   */
+  discardByAccount(account: string): number {
+    let discarded = 0;
+    for (const [id, sp] of this.scratchpads) {
+      if (sp.binding?.account === account) {
+        this.scratchpads.delete(id);
+        discarded++;
+      }
+    }
+    return discarded;
+  }
+
   /** List all active scratchpads. */
   list(): ScratchpadSummary[] {
     this.gc();

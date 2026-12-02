@@ -5,10 +5,15 @@
 
 import type { SessionTracker } from './tracker.js';
 
-/** Cached account list — populated once on first context call, then reused. */
+/** Cached account list — populated on the first context call, reused until invalidated. */
 let cachedAccounts: Array<{ email: string; category: string }> | null = null;
 
-/** Load configured accounts (once per process). */
+/** Forget the cached account list, so the next context call reads the registry again. */
+export function invalidateAccountListCache(): void {
+  cachedAccounts = null;
+}
+
+/** Load configured accounts, from the cache when it is filled. */
 async function getConfiguredAccounts(): Promise<Array<{ email: string; category: string }>> {
   if (cachedAccounts) return cachedAccounts;
   try {

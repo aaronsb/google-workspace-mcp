@@ -69,11 +69,14 @@ export async function readCredential(email: string): Promise<AuthorizedUserCrede
   return parsed as unknown as AuthorizedUserCredential;
 }
 
-export async function removeCredential(email: string): Promise<void> {
+/** Delete the credential file. Returns false when there was none to delete. */
+export async function removeCredential(email: string): Promise<boolean> {
   try {
     await fs.unlink(credentialPath(email));
+    return true;
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    return false;
   }
 }
 

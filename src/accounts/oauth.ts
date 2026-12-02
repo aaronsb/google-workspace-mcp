@@ -6,6 +6,10 @@ import { platform } from 'node:os';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo';
+const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
+
+/** Where a user can see and revoke this app's access themselves. */
+export const GOOGLE_PERMISSIONS_URL = 'https://myaccount.google.com/permissions';
 
 const CALLBACK_TIMEOUT = 5 * 60_000; // 5 minutes
 
@@ -222,7 +226,7 @@ export async function runOAuthFlow(
   if (!tokenData.refresh_token) {
     throw new Error(
       'No refresh_token returned. This usually means the user did not grant offline access. ' +
-      'Try revoking app access at https://myaccount.google.com/permissions and re-authenticating.',
+      `Try revoking app access at ${GOOGLE_PERMISSIONS_URL} and re-authenticating.`,
     );
   }
 
@@ -244,6 +248,36 @@ export async function runOAuthFlow(
     expiresIn: tokenData.expires_in,
     scopes: tokenData.scope.split(' '),
   };
+}
+
+export type RevocationResult = { revoked: true } | { revoked: false; reason: string };
+
+/**
+ * Revoke a refresh token at Google, which ends the grant behind it and every access
+ * token issued from it.
+ *
+ * Never throws: a removal goes ahead locally whatever Google answers, so the caller
+ * needs the outcome, not an exception. The reason never contains the token.
+ */
+export async function revokeToken(refreshToken: string): Promise<RevocationResult> {
+  let response: Response;
+  try {
+    response = await fetch(GOOGLE_REVOKE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: refreshToken }),
+    });
+  } catch (err) {
+    return { revoked: false, reason: `could not reach Google (${err instanceof Error ? err.message : String(err)})` };
+  }
+  if (response.ok) return { revoked: true };
+
+  // Google answers an unknown, expired or already revoked token with 400 invalid_token.
+  const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+  const error = typeof body.error === 'string' ? body.error : undefined;
+  const description = typeof body.error_description === 'string' ? body.error_description : undefined;
+  const detail = [error, description].filter(Boolean).join(': ');
+  return { revoked: false, reason: `Google refused the revocation (${response.status}${detail ? `, ${detail}` : ''})` };
 }
 
 // --- Internal ---

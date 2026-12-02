@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import * as fs from 'node:fs/promises';
-import { listAccounts, getAccount, addAccount, removeAccount, authenticateAndAddAccount } from '../../accounts/registry.js';
+import { listAccounts, getAccount, addAccount, unregisterAccount, authenticateAndAddAccount } from '../../accounts/registry.js';
 import { authenticateAccount } from '../../accounts/auth.js';
 
 vi.mock('node:fs/promises');
@@ -72,19 +72,21 @@ describe('registry', () => {
     });
   });
 
-  describe('removeAccount', () => {
-    it('removes account and credential', async () => {
+  describe('unregisterAccount', () => {
+    it('writes the registry without the account and reports that it was there', async () => {
       mockFs.readFile.mockResolvedValue(twoAccounts);
-      const { removeCredential } = await import('../../accounts/credentials.js');
 
-      await removeAccount('a@example.com');
-      expect(mockFs.writeFile).toHaveBeenCalled();
-      expect(removeCredential).toHaveBeenCalledWith('a@example.com');
+      expect(await unregisterAccount('a@example.com')).toBe(true);
+      const written = JSON.parse(mockFs.writeFile.mock.calls.at(-1)![1] as string);
+      expect(written.accounts.map((a: { email: string }) => a.email)).toEqual(['b@example.com']);
     });
 
-    it('throws when account not found', async () => {
+    it('reports false and writes nothing when the account is not registered', async () => {
       mockFs.readFile.mockResolvedValue(emptyAccounts);
-      await expect(removeAccount('missing@example.com')).rejects.toThrow('not found');
+      mockFs.writeFile.mockClear();
+
+      expect(await unregisterAccount('missing@example.com')).toBe(false);
+      expect(mockFs.writeFile).not.toHaveBeenCalled();
     });
   });
 

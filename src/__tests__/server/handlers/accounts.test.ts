@@ -6,21 +6,24 @@ import { handleAccounts } from '../../../server/handlers/accounts.js';
 vi.mock('../../../accounts/registry.js');
 vi.mock('../../../accounts/auth.js');
 vi.mock('../../../accounts/token-service.js');
+vi.mock('../../../server/account-disconnect.js');
 // Mocked so the confirmation gate can be exercised in BOTH directions. Every real
 // service has a read-only scope today, so nothing produces stillAllowWrites on its own —
 // the gate exists for the service that does not, and that is what is simulated here.
 vi.mock('../../../accounts/oauth.js', () => ({
   ALL_SERVICES: 'gmail,drive,calendar,sheets,docs,tasks,slides,meet',
+  GOOGLE_PERMISSIONS_URL: 'https://myaccount.google.com/permissions',
   scopesForServices: vi.fn(() => ({ scopes: [], stillAllowWrites: [] })),
 }));
 
-import { listAccounts, removeAccount, authenticateAndAddAccount } from '../../../accounts/registry.js';
+import { listAccounts, authenticateAndAddAccount } from '../../../accounts/registry.js';
+import { disconnectAccount } from '../../../server/account-disconnect.js';
 import { checkAccountStatus, reauthWithServices } from '../../../accounts/auth.js';
 import { getAccessToken, invalidateToken } from '../../../accounts/token-service.js';
 import { scopesForServices } from '../../../accounts/oauth.js';
 
 const mockListAccounts = listAccounts as MockedFunction<typeof listAccounts>;
-const mockRemoveAccount = removeAccount as MockedFunction<typeof removeAccount>;
+const mockDisconnect = disconnectAccount as MockedFunction<typeof disconnectAccount>;
 const mockCheckStatus = checkAccountStatus as MockedFunction<typeof checkAccountStatus>;
 const mockReauth = reauthWithServices as MockedFunction<typeof reauthWithServices>;
 const mockGetAccessToken = getAccessToken as MockedFunction<typeof getAccessToken>;
@@ -67,13 +70,53 @@ describe('handleAccounts', () => {
   });
 
   describe('remove', () => {
-    it('removes account and returns confirmation', async () => {
-      mockRemoveAccount.mockResolvedValue(undefined);
+    const cleared = {
+      email: 'a@test.com',
+      removedRegistryEntry: true,
+      removedCredential: true,
+      discardedScratchpads: 2,
+    };
+
+    it('says access was revoked at Google and what was cleared locally', async () => {
+      mockDisconnect.mockResolvedValue({ ...cleared, revocation: { revoked: true } });
+
+      const result = await handleAccounts({ operation: 'remove', email: 'a@test.com' });
+
+      expect(mockDisconnect).toHaveBeenCalledWith('a@test.com');
+      expect(result.text).toContain('Account removed: a@test.com');
+      expect(result.text).toContain('Access revoked at Google');
+      expect(result.text).toContain('stored credential');
+      expect(result.text).toContain('account registry entry');
+      expect(result.text).toContain('2 scratchpads bound to this account');
+      expect(result.refs).toMatchObject({ status: 'removed', email: 'a@test.com', revoked: true });
+    });
+
+    it('says revocation did not go through, why, and where to revoke by hand', async () => {
+      mockDisconnect.mockResolvedValue({
+        ...cleared,
+        revocation: { revoked: false, reason: 'could not reach Google (ENOTFOUND)' },
+      });
 
       const result = await handleAccounts({ operation: 'remove', email: 'a@test.com' });
 
       expect(result.text).toContain('Account removed: a@test.com');
-      expect(mockRemoveAccount).toHaveBeenCalledWith('a@test.com');
+      expect(result.text).toContain('Revocation at Google did not go through: could not reach Google (ENOTFOUND)');
+      expect(result.text).toContain('https://myaccount.google.com/permissions');
+      expect(result.text).toContain('stored credential');
+      expect(result.refs).toMatchObject({
+        status: 'removed', revoked: false, revokeError: 'could not reach Google (ENOTFOUND)',
+      });
+    });
+
+    it('does not claim to have deleted a registry entry the account never had', async () => {
+      mockDisconnect.mockResolvedValue({
+        ...cleared, removedRegistryEntry: false, discardedScratchpads: 0, revocation: { revoked: true },
+      });
+
+      const result = await handleAccounts({ operation: 'remove', email: 'a@test.com' });
+
+      expect(result.text).not.toContain('account registry entry');
+      expect(result.text).toContain('stored credential');
     });
 
     it('requires email', async () => {

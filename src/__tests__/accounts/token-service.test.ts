@@ -132,6 +132,29 @@ describe('token-service', () => {
       expect(mockFetch).toHaveBeenCalledTimes(2);
     });
 
+    // An account removed while a refresh is in flight must not get its token cached
+    // back when that refresh lands (ADR-204).
+    it('keeps a refresh that was in flight from caching its token afterwards', async () => {
+      let land!: (r: Response) => void;
+      mockFetch
+        .mockReturnValueOnce(new Promise<Response>(resolve => { land = resolve; }))
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ access_token: 'after-invalidate', expires_in: 3600 }),
+        } as Response);
+
+      const inFlight = getAccessToken('user@example.com');
+      await vi.waitFor(() => expect(mockFetch).toHaveBeenCalled());
+      invalidateToken('user@example.com');
+      land({
+        ok: true,
+        json: async () => ({ access_token: 'before-invalidate', expires_in: 3600 }),
+      } as Response);
+      await inFlight;
+
+      expect(await getAccessToken('user@example.com')).toBe('after-invalidate');
+    });
+
     it('does not affect other accounts', async () => {
       mockFetch
         .mockResolvedValueOnce({

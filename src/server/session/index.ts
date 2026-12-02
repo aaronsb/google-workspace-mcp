@@ -14,4 +14,4 @@ export function getSessionTracker(): SessionTracker {
 
 export { SessionTracker } from './tracker.js';
 export type { AccountSession, NextEvent } from './tracker.js';
-export { sessionContext } from './context.js';
+export { sessionContext, invalidateAccountListCache } from './context.js';
