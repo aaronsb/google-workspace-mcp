@@ -111,6 +111,48 @@ describe('reads', () => {
   });
 });
 
+// On a case-insensitive file system (WSL /mnt/c, exFAT, SMB, ext4 casefold) a name
+// spelled in another case opens Bob's folder, and Linux realpath keeps the case it was
+// given. A directory literally named in upper case stands in for that view here: if the
+// server treated the name as a root file, these calls would reach Bob's files.
+describe('an account folder named in another case', () => {
+  const bobUpper = path.join(root, 'BOB_AT_EXAMPLE_DOT_ORG');
+
+  beforeEach(async () => {
+    await write(path.join(bobUpper, 'payroll.pdf'), 'bob payroll');
+  });
+
+  it('is not a root file to read', async () => {
+    await expect(handleWorkspace({ operation: 'read', filename: 'BOB_AT_EXAMPLE_DOT_ORG/payroll.pdf' }))
+      .rejects.toThrow(/not a file from before per-account folders/);
+    await expect(handleWorkspace({ operation: 'read', filename: 'Bob_At_Example_Dot_Org/payroll.pdf' }))
+      .rejects.toThrow(/not a file from before per-account folders/);
+  });
+
+  it('is not a root file to fall back to', async () => {
+    const read = handleWorkspace({ operation: 'read', email: ALICE, filename: 'BOB_AT_EXAMPLE_DOT_ORG/payroll.pdf' });
+    await expect(read).rejects.toThrow(/ENOENT/);
+    await expect(read).rejects.toThrow(new RegExp(aliceDir));
+  });
+
+  it('is not a root folder to list', async () => {
+    await expect(handleWorkspace({ operation: 'list', path: 'BOB_AT_EXAMPLE_DOT_ORG' }))
+      .rejects.toThrow(/account's workspace folder/);
+  });
+
+  it('is not a root folder to delete', async () => {
+    await expect(handleWorkspace({ operation: 'delete', filename: 'BOB_AT_EXAMPLE_DOT_ORG' }))
+      .rejects.toThrow(/account's workspace folder/);
+    await expect(fs.readFile(path.join(bobUpper, 'payroll.pdf'), 'utf8')).resolves.toBe('bob payroll');
+  });
+
+  it('is left out of the root files a list shows', async () => {
+    const result = await handleWorkspace({ operation: 'list', email: ALICE });
+    expect(result.refs.legacy).toEqual(['old-invoice.txt']);
+    expect(result.text).not.toContain('payroll');
+  });
+});
+
 describe('list', () => {
   it('shows one account\'s files, then the older root files apart', async () => {
     await write(path.join(aliceDir, 'mine.txt'), 'alice');

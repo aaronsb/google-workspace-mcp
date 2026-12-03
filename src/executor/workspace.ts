@@ -259,9 +259,14 @@ export async function verifyPathSafety(filePath: string, base: string = getWorks
  * emailToSlug makes from an address, `<local>_at_<domain>` with the domain's dots spelled
  * `_dot_`. Anything of that shape is treated as an account's folder and never as a
  * legacy file, whether or not an account by that name is registered.
+ *
+ * The match ignores case. On a case-insensitive file system (WSL's /mnt/c, exFAT, SMB,
+ * ext4 with casefold) `BOB_AT_X_DOT_COM` opens Bob's folder, and Linux realpath keeps
+ * the case it was given, so the name itself has to be recognised; nothing downstream
+ * normalises it.
  */
 export function isAccountFolderName(name: string): boolean {
-  return /^[^/\\]+_at_[^/\\]*_dot_[^/\\]+$/.test(name);
+  return /^[^/\\]+_at_[^/\\]*_dot_[^/\\]+$/iu.test(name);
 }
 
 /** The folder name for an account: the slug its credential file is named by. */
