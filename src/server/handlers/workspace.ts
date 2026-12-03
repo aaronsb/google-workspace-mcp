@@ -103,7 +103,12 @@ async function listLegacy(subPath = ''): Promise<ListEntry[]> {
 /** Format a size value for display. */
 function formatSize(size: number): string {
   if (size < 1024) return `${size} B`;
-  return `${(size / 1024).toFixed(1)} KB`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
 }
 
 function formatTree(entries: ListEntry[]): string {
@@ -114,21 +119,56 @@ function formatTree(entries: ListEntry[]): string {
   }).join('\n');
 }
 
+/**
+ * The top level of a listing: each file on its line, and each directory as one line
+ * with the number and total size of the files under it.
+ */
+function formatCollapsed(entries: ListEntry[]): string {
+  return entries.filter(e => !e.relativePath.includes(path.sep)).map(e => {
+    if (!e.isDir) return `- ${e.relativePath} (${formatSize(e.size)})`;
+    const inside = entries.filter(f => !f.isDir && f.relativePath.startsWith(e.relativePath + path.sep));
+    const bytes = inside.reduce((n, f) => n + f.size, 0);
+    return `- ${e.relativePath}/ (${plural(inside.length, 'file')}, ${formatSize(bytes)})`;
+  }).join('\n');
+}
+
+/** A listing longer than this shows its directories one line each. */
+const FULL_TREE_LIMIT = 100;
+
+/**
+ * A listing in full, or, past FULL_TREE_LIMIT entries, with each directory collapsed to
+ * one line and a note saying so. Every file stays reachable: `path` lists a directory.
+ */
+function formatListing(entries: ListEntry[]): string {
+  if (entries.length <= FULL_TREE_LIMIT || !entries.some(e => e.isDir)) return formatTree(entries);
+  return `${formatCollapsed(entries)}\n\n_More than ${FULL_TREE_LIMIT} entries, so each directory is ` +
+    'one line here: pass `path` to list one._';
+}
+
 function countLabel(entries: ListEntry[]): string {
   const files = entries.filter(e => !e.isDir).length;
   const dirs = entries.length - files;
   return [
-    `${files} file${files !== 1 ? 's' : ''}`,
-    ...(dirs > 0 ? [`${dirs} director${dirs !== 1 ? 'ies' : 'y'}`] : []),
+    plural(files, 'file'),
+    ...(dirs > 0 ? [plural(dirs, 'directory', 'directories')] : []),
   ].join(', ');
 }
 
-const LEGACY_HEADING = '### From before per-account folders';
-const LEGACY_NOTE = '_Not tied to any account. Read or delete them without `email`; `move` one with `email` to keep it in that account\'s folder._';
-
+/** The root's older files, each directory one line: `path` (without `email`) lists one. */
 function legacySection(entries: ListEntry[]): string {
   if (entries.length === 0) return '';
-  return `\n\n${LEGACY_HEADING} (${countLabel(entries)})\n${LEGACY_NOTE}\n\n${formatTree(entries)}`;
+  const dirNote = entries.some(e => e.isDir) ? ' Pass `path` to list a directory\'s files.' : '';
+  return `\n\n### From before per-account folders (${countLabel(entries)})\n` +
+    '_Not tied to any account. Read or delete them without `email`; `move` one with `email` to keep ' +
+    `it in that account's folder.${dirNote}_\n\n${formatCollapsed(entries)}`;
+}
+
+/** One line under an account's listing about the root's older files, which it does not list. */
+function legacyMention(entries: ListEntry[]): string {
+  const files = entries.filter(e => !e.isDir).length;
+  if (files === 0) return '';
+  return `\n\n_Also in the workspace: ${plural(files, 'file')} from before per-account folders, ` +
+    'not tied to any account. `list` without `email` shows them._';
 }
 
 /**
@@ -199,7 +239,7 @@ async function handleList(params: Record<string, unknown>): Promise<HandlerRespo
     const legacy = await listLegacy(subPath);
     if (subPath) {
       return {
-        text: `## ${sanitizePath(subPath)}/ (${countLabel(legacy)})${LEGACY_MARK}\n\n${formatTree(legacy)}`,
+        text: `## ${sanitizePath(subPath)}/ (${countLabel(legacy)})${LEGACY_MARK}\n\n${formatListing(legacy)}`,
         refs: { legacy: true, entries: legacy.map(e => e.relativePath) },
       };
     }
@@ -210,8 +250,8 @@ async function handleList(params: Record<string, unknown>): Promise<HandlerRespo
       return { email: known.get(folder), folder, files: entries.filter(e => !e.isDir).length };
     }));
     const folderLines = folders.map(f =>
-      `- ${f.email ?? f.folder}/ (${f.files} file${f.files !== 1 ? 's' : ''})${f.email ? '' : ' _(no registered account)_'}`);
-    const summary = `${folders.length} account folder${folders.length !== 1 ? 's' : ''}` +
+      `- ${f.email ?? f.folder}/ (${plural(f.files, 'file')})${f.email ? '' : ' _(no registered account)_'}`);
+    const summary = plural(folders.length, 'account folder') +
       (legacy.length > 0 ? `, ${legacy.filter(e => !e.isDir).length} older files` : '');
     return {
       text: `## Workspace (${summary})\n\n**Path:** ${root}\n\n` +
@@ -240,8 +280,8 @@ async function handleList(params: Record<string, unknown>): Promise<HandlerRespo
 
   return {
     text: `## ${label} (${entries.length === 0 ? 'empty' : countLabel(entries)})\n\n**Path:** ${listRoot}` +
-      (entries.length > 0 ? `\n\n${formatTree(entries)}` : '') +
-      legacySection(legacy),
+      (entries.length > 0 ? `\n\n${formatListing(entries)}` : '') +
+      legacyMention(legacy),
     refs: {
       account,
       count: entries.length,

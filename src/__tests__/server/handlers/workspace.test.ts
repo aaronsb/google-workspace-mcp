@@ -218,13 +218,17 @@ describe('a name the root does not hold, without an account', () => {
 });
 
 describe('list', () => {
-  it('shows one account\'s files, then the older root files apart', async () => {
+  it('shows one account\'s files, and only a count of the older root files', async () => {
     await write(path.join(aliceDir, 'mine.txt'), 'alice');
 
     const result = await handleWorkspace({ operation: 'list', email: ALICE });
 
     expect(result.refs).toMatchObject({ account: ALICE, entries: ['mine.txt'], legacy: ['old-invoice.txt'] });
-    expect(result.text).toContain('### From before per-account folders (1 file)');
+    expect(result.text).toContain('- mine.txt (5 B)');
+    expect(result.text).toContain(
+      '_Also in the workspace: 1 file from before per-account folders, not tied to any account. ' +
+      '`list` without `email` shows them._');
+    expect(result.text).not.toContain('old-invoice.txt');
     expect(result.text).not.toContain('secret.txt');
   });
 
@@ -266,5 +270,78 @@ describe('delete and move', () => {
 
     await expect(fs.readFile(path.join(aliceDir, 'invoices', 'old.txt'), 'utf8')).resolves.toBe('from an earlier release');
     await expect(fs.stat(path.join(root, 'old-invoice.txt'))).rejects.toThrow(/ENOENT/);
+  });
+});
+
+// A workspace from before per-account folders can hold hundreds of files. A listing is
+// paid for in the agent's context on every call, so the older files are counted, and
+// their directories collapsed, rather than listed one by one.
+describe('list, with many files from before per-account folders', () => {
+  const statement = (i: number) => `statement-${String(i).padStart(3, '0')}.pdf`;
+
+  beforeEach(async () => {
+    await fs.mkdir(path.join(root, 'hd'), { recursive: true });
+    await fs.mkdir(path.join(root, 'lowes'), { recursive: true });
+    await Promise.all([
+      ...Array.from({ length: 200 }, (_, i) => fs.writeFile(path.join(root, 'hd', statement(i)), Buffer.alloc(25_600))),
+      ...Array.from({ length: 40 }, (_, i) => fs.writeFile(path.join(root, 'lowes', `receipt-${i}.txt`), 'r'.repeat(100))),
+    ]);
+    await write(path.join(aliceDir, 'mine.txt'), 'alice');
+  });
+
+  it('with an account, counts them in one line and lists none', async () => {
+    const result = await handleWorkspace({ operation: 'list', email: ALICE });
+
+    expect(result.text).toContain('- mine.txt (5 B)');
+    expect(result.text).toContain('_Also in the workspace: 241 files from before per-account folders');
+    expect(result.text).not.toContain('statement-');
+    expect(result.text).not.toContain('receipt-');
+    expect(result.text).not.toContain('hd/');
+    expect(result.text.split('\n').length).toBeLessThan(10);
+  });
+
+  it('without an account, shows each directory as one line with its count and size', async () => {
+    const result = await handleWorkspace({ operation: 'list' });
+
+    expect(result.text).toContain('### From before per-account folders (241 files, 2 directories)');
+    expect(result.text).toContain('- hd/ (200 files, 4.9 MB)');
+    expect(result.text).toContain('- lowes/ (40 files, 3.9 KB)');
+    expect(result.text).toContain('- old-invoice.txt (23 B)');
+    expect(result.text).toContain('Pass `path` to list a directory\'s files.');
+    expect(result.text).not.toContain('statement-');
+    expect(result.text).not.toContain('receipt-');
+    expect(result.text.split('\n').length).toBeLessThan(20);
+  });
+
+  it('without an account, path lists one directory in full', async () => {
+    const result = await handleWorkspace({ operation: 'list', path: 'hd' });
+
+    expect(result.text.split('\n').filter(line => line.startsWith('- statement-'))).toHaveLength(200);
+    expect(result.text).toContain('- statement-199.pdf (25.0 KB)');
+    expect(result.text).not.toContain('receipt-');
+  });
+});
+
+describe('list, with a large account folder', () => {
+  beforeEach(async () => {
+    await Promise.all(Array.from({ length: 150 }, (_, i) =>
+      write(path.join(aliceDir, 'inbox', `msg-${i}.eml`), 'm')));
+    await write(path.join(aliceDir, 'notes.md'), 'n');
+  });
+
+  it('shows each directory as one line past 100 entries, and says how to see the rest', async () => {
+    const result = await handleWorkspace({ operation: 'list', email: ALICE });
+
+    expect(result.text).toContain('## Workspace: alice@example.com (151 files, 1 directory)');
+    expect(result.text).toContain('- inbox/ (150 files, 150 B)');
+    expect(result.text).toContain('- notes.md (1 B)');
+    expect(result.text).toContain('_More than 100 entries, so each directory is one line here: pass `path` to list one._');
+    expect(result.text).not.toContain('msg-');
+  });
+
+  it('lists a directory in full when path names it', async () => {
+    const result = await handleWorkspace({ operation: 'list', email: ALICE, path: 'inbox' });
+
+    expect(result.text.split('\n').filter(line => line.startsWith('- msg-'))).toHaveLength(150);
   });
 });

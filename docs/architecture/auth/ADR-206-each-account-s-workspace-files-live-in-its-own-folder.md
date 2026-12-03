@@ -80,7 +80,7 @@ When Google refuses an account's refresh token (`invalid_grant`, ADR-205 section
 
 ### 5. Files written before this release
 
-Files at the root stay where they are. Nothing records their account, so neither removal nor the server can attribute them. `manage_workspace list` shows them in a separate section as pre-dating per-account folders, and `manage_workspace read` and `delete` without an account act on them, so the user can read and delete them. When the root holds no entry of the name such a call gives, the error says so, names the registered accounts whose folder holds that name, and says to pass `email`; it names no other file. Moving one into an account's folder adopts it.
+Files at the root stay where they are. Nothing records their account, so neither removal nor the server can attribute them. `manage_workspace list` without an account shows them in a separate section as pre-dating per-account folders, each directory as one line with its file count and size, and `path` lists one directory in full; a list with an account gives only their count, since they can run to hundreds and every listing costs the agent context. `manage_workspace read` and `delete` without an account act on them, so the user can read and delete them. When the root holds no entry of the name such a call gives, the error says so, names the registered accounts whose folder holds that name, and says to pass `email`; it names no other file. Moving one into an account's folder adopts it.
 
 ### 6. Scratchpads record their source account
 

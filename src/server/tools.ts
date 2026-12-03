@@ -53,9 +53,9 @@ const handCodedSchemas: ToolSchema[] = [
         operation: {
           type: 'string',
           enum: ['list', 'read', 'write', 'delete', 'move', 'mkdir', 'compress', 'decompress'],
-          description: 'list: show files (recursive) | read: get file content | write: save content to file | delete: remove file or directory | move: move or rename a file/directory | mkdir: create a directory | compress: gzip a file | decompress: gunzip a file',
+          description: 'list: with email, the account\'s files (recursive; past 100 entries each directory is one line); without email, each account folder\'s file count and the older files, each directory one line; path lists one directory | read: get file content | write: save content to file | delete: remove file or directory | move: move or rename a file/directory | mkdir: create a directory | compress: gzip a file | decompress: gunzip a file',
         },
-        email: { type: 'string', description: "The account whose workspace folder to work in: a registered account, as manage_accounts list shows it (case does not matter). Required for write, move, mkdir, compress, decompress. For read, a name missing from the account's folder falls back to a file from before per-account folders. Omit it for list (every account folder, plus older files), and for read or delete of a file from before per-account folders." },
+        email: { type: 'string', description: "The account whose workspace folder to work in: a registered account, as manage_accounts list shows it (case does not matter). Required for write, move, mkdir, compress, decompress. For read, a name missing from the account's folder falls back to a file from before per-account folders. Omit it for list (every account folder, plus older files; path then lists a directory of older files), and for read or delete of a file from before per-account folders." },
         filename: { type: 'string', description: 'File path, may include directories (for read, write, delete, compress, decompress). E.g. "reports/q1/summary.csv"' },
         content: { type: 'string', description: 'File content to write (for write)' },
         path: { type: 'string', description: 'Directory path (for list: scope to subdirectory, for mkdir: directory to create)' },
