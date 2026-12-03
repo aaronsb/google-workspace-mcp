@@ -64,6 +64,16 @@ describe('the account folder', () => {
     expect(() => accountWorkspaceDir('nobody')).toThrow(/not an account address/);
   });
 
+  it('refuses an address whose folder name another address also gets', () => {
+    // a.b@x.com and a_dot_b@x.com both slug to a_dot_b_at_x_dot_com; emailToSlug drops
+    // separators, so a/b@x.com would share ab@x.com's folder.
+    for (const address of ['a_dot_b@x.com', 'a_DOT_b@x.com', 'a_at_b@x.com', 'A_At_b@x.com', 'a/b@x.com', 'a\\b@x.com']) {
+      expect(() => accountSlug(address), address).toThrow(/would share its workspace folder with another address/);
+    }
+    expect(accountSlug('a.b@x.com')).toBe('a_dot_b_at_x_dot_com');
+    expect(accountSlug('first_last@x.com')).toBe('first_last_at_x_dot_com');
+  });
+
   it('holds every name resolved for the account, nested or not', () => {
     expect(resolveAccountPath(ALICE, 'report.pdf')).toBe(path.join(aliceDir, 'report.pdf'));
     expect(resolveAccountPath(ALICE, 'q1/summary.csv')).toBe(path.join(aliceDir, 'q1', 'summary.csv'));

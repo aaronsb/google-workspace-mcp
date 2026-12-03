@@ -271,8 +271,17 @@ export function isAccountFolderName(name: string): boolean {
   return /^[^/\\]+_at_[^/\\]*_dot_[^/\\]+$/iu.test(name);
 }
 
-/** The folder name for an account: the slug its credential file is named by. */
+/**
+ * The folder name for an account: the slug its credential file is named by. An address
+ * holding `/` or `\` (which emailToSlug drops), `_at_` or `_dot_` (which the slug spells
+ * `@` and `.` with) is refused, because another address would get the same folder:
+ * `a_dot_b@x.com` and `a.b@x.com` both make `a_dot_b_at_x_dot_com`. Case is ignored, as
+ * the folder match ignores it.
+ */
 export function accountSlug(account: string): string {
+  if (/[/\\]|_at_|_dot_/iu.test(account)) {
+    throw new Error(`"${account}" would share its workspace folder with another address`);
+  }
   const slug = emailToSlug(account);
   if (!account.includes('@') || !isAccountFolderName(slug) || sanitizeFilename(slug) !== slug) {
     throw new Error(`"${account}" is not an account address`);
