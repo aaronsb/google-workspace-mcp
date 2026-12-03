@@ -224,6 +224,15 @@ function quotePlain(o: OriginalMessage): string {
   return `${attribution}\n${quoted}`;
 }
 
+/** Plain text as HTML: escaped, with its line breaks kept. */
+const textToHtml = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
+
+/** Quote the original, HTML style: the same text as quotePlain, escaped. */
+function quoteHtml(o: OriginalMessage): string {
+  return `${textToHtml(`On ${o.date}, ${o.from} wrote:`)}<br><blockquote>${textToHtml(o.bodyText)}</blockquote>`;
+}
+
 export interface ReplyOptions {
   messageId: string;
   body: string;
@@ -268,7 +277,7 @@ export async function replyMail(account: string, opts: ReplyOptions): Promise<Re
   }
 
   const quoted = opts.html
-    ? `${opts.body}<br><blockquote>${original.bodyText}</blockquote>`
+    ? `${opts.body}<br>${quoteHtml(original)}`
     : `${opts.body}\n\n${quotePlain(original)}`;
 
   // Threading. In-Reply-To points at the parent; References carries the chain so
@@ -344,7 +353,10 @@ export async function forwardMail(account: string, opts: ForwardOptions): Promis
     (original.cc ? `Cc: ${original.cc}\n` : '') +
     `\n`;
 
-  const body = `${opts.body ? `${opts.body}\n\n` : ''}${header}${original.bodyText}`;
+  // The header and the original are plain text; in an HTML forward they are escaped.
+  const body = opts.html
+    ? `${opts.body ? `${opts.body}<br><br>` : ''}${textToHtml(header + original.bodyText)}`
+    : `${opts.body ? `${opts.body}\n\n` : ''}${header}${original.bodyText}`;
 
   // A forward THREADS. It is a continuation of the message's identity, not a new
   // conversation, and this is what every mail client actually does.
