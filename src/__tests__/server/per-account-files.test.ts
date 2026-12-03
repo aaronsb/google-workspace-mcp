@@ -366,3 +366,73 @@ describe('readers stay in the acting account\'s folder', () => {
     expect(mockUpload).not.toHaveBeenCalled();
   });
 });
+
+// A name the account's folder does not hold (nor, where the read falls back, the root)
+// is said in a sentence by every reader that takes one: no raw ENOENT, no absolute path.
+describe('readers say in a sentence when a file is not there', () => {
+  const missing = (name: string) =>
+    `No file named "${name}" in the workspace folder of ${BOB}, nor among the files from before ` +
+    `per-account folders. manage_workspace list with email ${BOB} shows the files there.`;
+
+  beforeEach(async () => {
+    await fs.mkdir(bobDir, { recursive: true });
+    await fs.writeFile(path.join(bobDir, 'bob.pdf'), 'bob');
+  });
+
+  async function message(call: Promise<unknown>): Promise<string> {
+    return call.then(() => 'succeeded', (err: Error) => err.message);
+  }
+
+  it('Gmail send attachments', async () => {
+    const text = await message(gmailPatch.customHandlers!.send!(
+      { to: 'x@example.net', subject: 's', body: 'b', attachments: 'missing.pdf' }, BOB));
+
+    expect(text).toBe(missing('missing.pdf'));
+    expect(text).not.toContain(base);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('Drive upload by name', async () => {
+    const text = await message(drivePatch.customHandlers!.upload!({ filePath: 'missing.pdf' }, BOB));
+
+    expect(text).toBe(missing('missing.pdf'));
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('Drive upload by absolute path into the account\'s folder', async () => {
+    const text = await message(drivePatch.customHandlers!.upload!({ filePath: path.join(bobDir, 'gone.pdf') }, BOB));
+
+    expect(text).toBe(
+      `No file named "gone.pdf" in the workspace folder of ${BOB}. ` +
+      `manage_workspace list with email ${BOB} shows the files there.`);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('Drive upload by absolute path to a root file', async () => {
+    const text = await message(drivePatch.customHandlers!.upload!({ filePath: path.join(root, 'gone.pdf') }, BOB));
+
+    expect(text).toBe('No file named "gone.pdf" among the files from before per-account folders.');
+  });
+
+  it('scratchpad attach from the workspace', async () => {
+    const id = getScratchpadManager().create();
+    const result = await handleScratchpad({ operation: 'attach', scratchpadId: id, source: 'workspace', email: BOB, filename: 'missing.pdf' });
+
+    expect(result.text).toContain(`Cannot attach workspace file: ${missing('missing.pdf')}`);
+    expect(result.text).not.toContain(base);
+  });
+
+  it('scratchpad send by email, when an attached file has since gone', async () => {
+    const id = getScratchpadManager().create({ content: 'body' });
+    await handleScratchpad({ operation: 'attach', scratchpadId: id, source: 'workspace', email: BOB, filename: 'bob.pdf' });
+    await fs.rm(path.join(bobDir, 'bob.pdf'));
+
+    const result = await handleScratchpad({
+      operation: 'send', scratchpadId: id, target: 'email', targetParams: { email: BOB, to: 'x@example.net', subject: 's' },
+    });
+
+    expect(result.text).toContain(`No file named "bob.pdf" in the workspace folder of ${BOB}.`);
+    expect(result.text).not.toContain(base);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+});

@@ -21,7 +21,7 @@ import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import {
   accountWorkspaceDir, ensureAccountWorkspace, ensureWorkspaceDir, getWorkspaceDir,
-  isAccountFolderName, listAccountFolders, prepareAccountWrite, registeredAccount, resolveAccountPath,
+  isAccountFolderName, listAccountFolders, noSuchFile, prepareAccountWrite, registeredAccount, resolveAccountPath,
   resolveAccountRead, resolveLegacyPath, sanitizePath, verifyLegacyPath, verifyPathSafety,
   type WorkspaceRead,
 } from '../../executor/workspace.js';
@@ -219,6 +219,25 @@ async function resolveLegacyEntry(filename: string, operation: 'read' | 'delete'
   throw new Error(`"${filename}" is not a file from before per-account folders. ${where}`);
 }
 
+/**
+ * The error for a delete with `email` of a name the account's folder does not hold.
+ * Delete with `email` never reaches the root, so a root file of that name is pointed to.
+ */
+async function noSuchToDelete(account: string, filename: string): Promise<Error> {
+  const err = noSuchFile(account, filename, false);
+  let legacy: string | undefined;
+  try {
+    legacy = resolveLegacyPath(filename);
+    await verifyLegacyPath(legacy);
+  } catch {
+    return err;
+  }
+  if (await fs.lstat(legacy).then(() => true, () => false)) {
+    err.message += ' A file of that name from before per-account folders is deleted without email.';
+  }
+  return err;
+}
+
 /** A name to read: the account's (with the root fallback), or a root file when no account is named. */
 async function resolveRead(account: string | undefined, filename: string): Promise<WorkspaceRead> {
   if (account) return resolveAccountRead(account, filename);
@@ -352,6 +371,7 @@ async function handleDelete(params: Record<string, unknown>): Promise<HandlerRes
     filePath = resolveAccountPath(account, filename);
     checkInside = (p) => verifyPathSafety(p, dir);
     await checkInside(filePath);
+    if (!await fs.lstat(filePath).then(() => true, () => false)) throw await noSuchToDelete(account, filename);
   } else {
     filePath = await resolveLegacyEntry(filename, 'delete');
     checkInside = (p) => verifyLegacyPath(p);

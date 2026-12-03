@@ -380,29 +380,59 @@ async function lexists(p: string): Promise<boolean> {
  * Resolve a name an account reads: its own folder first and, when the name is not
  * there, a legacy file of that name at the root. Another account's folder is never
  * reached: names cannot climb out, and both candidates are checked after symlinks
- * resolve. A name found nowhere resolves to the account's folder, so the caller's
- * read fails there with ENOENT.
+ * resolve. A name found in neither place throws a sentence saying where it looked,
+ * with no absolute path in it.
  */
 export async function resolveAccountRead(account: string, filename: string): Promise<WorkspaceRead> {
   const own = resolveAccountPath(account, filename);
+  const dir = accountWorkspaceDir(account);
   if (!await lexists(own)) {
-    const legacy = await findLegacyFile(filename);
-    if (legacy) return { path: legacy, legacy: true };
+    const legacy = legacyCandidate(filename);
+    if (legacy && await lexists(legacy)) {
+      await verifyLegacyPath(legacy);
+      return { path: legacy, legacy: true };
+    }
+    // A name through a symlink out of the folder is refused as such, whether or not
+    // its target exists, so the refusal says nothing about another folder's files.
+    await verifyPathSafety(own, dir);
+    throw noSuchFile(account, filename, legacy !== undefined);
   }
-  await verifyPathSafety(own, accountWorkspaceDir(account));
+  await verifyPathSafety(own, dir);
   return { path: own, legacy: false };
 }
 
-async function findLegacyFile(filename: string): Promise<string | undefined> {
-  let candidate: string;
+/** Where a legacy file of this name would be, or undefined when the name cannot be one. */
+function legacyCandidate(filename: string): string | undefined {
   try {
-    candidate = resolveLegacyPath(filename);
+    return resolveLegacyPath(filename);
   } catch {
     return undefined;
   }
-  if (!await lexists(candidate)) return undefined;
-  await verifyLegacyPath(candidate);
-  return candidate;
+}
+
+/** A name as the workspace holds it, for a message: sanitized, with forward slashes. */
+function displayName(filename: string): string {
+  return sanitizePath(filename).split(path.sep).join('/');
+}
+
+/**
+ * The error for a name an account's folder does not hold. `rootToo` says the read also
+ * looked for a file of that name from before per-account folders. An absolute name is
+ * read as a name inside the folder, so quoting it back would mislead; the message says
+ * names are relative instead, and carries no path.
+ */
+export function noSuchFile(account: string, filename: string, rootToo: boolean): Error {
+  const list = `manage_workspace list with email ${account} shows the files there.`;
+  if (/^([/\\]|[A-Za-z]:)/.test(filename)) {
+    return new Error(
+      `No file at that path in the workspace folder of ${account}: workspace names are relative ` +
+      `to the account's folder (e.g. "reports/q1.pdf"), not absolute paths. ${list}`,
+    );
+  }
+  return new Error(
+    `No file named "${displayName(filename)}" in the workspace folder of ${account}` +
+    (rootToo ? ', nor among the files from before per-account folders' : '') + `. ${list}`,
+  );
 }
 
 /**
@@ -414,9 +444,14 @@ export async function verifyAccountReadable(account: string, filePath: string): 
   const dir = accountWorkspaceDir(account);
   if (isInside(resolved, dir)) {
     await verifyPathSafety(resolved, dir);
+    if (!await lexists(resolved)) throw noSuchFile(account, path.relative(dir, resolved), false);
     return { path: resolved, legacy: false };
   }
   await verifyLegacyPath(resolved);
+  if (!await lexists(resolved)) {
+    const name = displayName(path.relative(path.resolve(getWorkspaceDir()), resolved));
+    throw new Error(`No file named "${name}" among the files from before per-account folders.`);
+  }
   return { path: resolved, legacy: true };
 }
 

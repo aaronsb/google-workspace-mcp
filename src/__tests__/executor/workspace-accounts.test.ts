@@ -168,10 +168,14 @@ describe('reads stay in the account folder', () => {
     await expect(resolveAccountRead(ALICE, '../bob_at_example_dot_org/secret.txt')).rejects.toThrow(/traversal/);
   });
 
-  it('treats an absolute name as a name in its own folder', async () => {
-    const read = await resolveAccountRead(ALICE, path.join(bobDir, 'secret.txt'));
-    expect(read.path.startsWith(aliceDir + path.sep)).toBe(true);
-    await expect(fs.readFile(read.path)).rejects.toThrow(/ENOENT/);
+  it('treats an absolute name as a name in its own folder, and says names are relative', async () => {
+    const message = await resolveAccountRead(ALICE, path.join(bobDir, 'secret.txt'))
+      .then(() => 'resolved', (err: Error) => err.message);
+    expect(message).toBe(
+      `No file at that path in the workspace folder of ${ALICE}: workspace names are relative to the ` +
+      `account's folder (e.g. "reports/q1.pdf"), not absolute paths. ` +
+      `manage_workspace list with email ${ALICE} shows the files there.`);
+    expect(message).not.toContain(path.basename(base));
   });
 
   it('refuses a symlink in its folder that points into another account\'s folder', async () => {
@@ -215,9 +219,8 @@ describe('files from before per-account folders', () => {
   });
 
   it('never include another account\'s folder', async () => {
-    await expect(resolveAccountRead(ALICE, 'bob_at_example_dot_org/secret.txt')).resolves.toEqual({
-      path: path.join(aliceDir, 'bob_at_example_dot_org', 'secret.txt'), legacy: false,
-    });
+    await expect(resolveAccountRead(ALICE, 'bob_at_example_dot_org/secret.txt')).rejects.toThrow(
+      `No file named "bob_at_example_dot_org/secret.txt" in the workspace folder of ${ALICE}. `);
   });
 
   it('never include a root symlink that leads into another account\'s folder', async () => {

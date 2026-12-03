@@ -109,7 +109,7 @@ describe('reads', () => {
 
   it('cannot reach another account\'s file by absolute path', async () => {
     await expect(handleWorkspace({ operation: 'read', email: ALICE, filename: path.join(bobDir, 'secret.txt') }))
-      .rejects.toThrow(/ENOENT/);
+      .rejects.toThrow(`No file at that path in the workspace folder of ${ALICE}: workspace names are relative`);
   });
 
   it('cannot reach another account\'s file through a symlink', async () => {
@@ -157,10 +157,15 @@ describe('an account folder named in another case', () => {
       .rejects.toThrow(/not a file from before per-account folders/);
   });
 
-  it('is not a root file to fall back to', async () => {
-    const read = handleWorkspace({ operation: 'read', email: ALICE, filename: 'BOB_AT_EXAMPLE_DOT_ORG/payroll.pdf' });
-    await expect(read).rejects.toThrow(/ENOENT/);
-    await expect(read).rejects.toThrow(new RegExp(aliceDir));
+  it('is not a root file to fall back to, and the refusal says so in a sentence', async () => {
+    for (const name of ['BOB_AT_EXAMPLE_DOT_ORG/payroll.pdf', 'Bob_At_Example_Dot_Org/payroll.pdf']) {
+      const message = await handleWorkspace({ operation: 'read', email: ALICE, filename: name })
+        .then(() => 'read succeeded', (err: Error) => err.message);
+      expect(message).toBe(
+        `No file named "${name}" in the workspace folder of ${ALICE}. ` +
+        `manage_workspace list with email ${ALICE} shows the files there.`);
+      expect(message).not.toContain(base);
+    }
   });
 
   it('is not a root folder to list', async () => {
@@ -343,5 +348,59 @@ describe('list, with a large account folder', () => {
     const result = await handleWorkspace({ operation: 'list', email: ALICE, path: 'inbox' });
 
     expect(result.text.split('\n').filter(line => line.startsWith('- msg-'))).toHaveLength(150);
+  });
+});
+
+// A name in neither the account's folder nor, where the read falls back, the root is
+// said in a sentence: no raw ENOENT, and no absolute path.
+describe('a name found nowhere, with an account', () => {
+  async function failure(params: Record<string, unknown>): Promise<string> {
+    return handleWorkspace(params).then(() => 'succeeded', (err: Error) => err.message);
+  }
+
+  it('read says where it looked', async () => {
+    const message = await failure({ operation: 'read', email: ALICE, filename: 'reports/x.pdf' });
+
+    expect(message).toBe(
+      `No file named "reports/x.pdf" in the workspace folder of ${ALICE}, nor among the files from before ` +
+      `per-account folders. manage_workspace list with email ${ALICE} shows the files there.`);
+    expect(message).not.toContain(base);
+  });
+
+  it('read of a name under another account\'s folder still refuses, in a sentence', async () => {
+    const message = await failure({ operation: 'read', email: ALICE, filename: 'bob_at_example_dot_org/secret.txt' });
+
+    expect(message).toBe(
+      `No file named "bob_at_example_dot_org/secret.txt" in the workspace folder of ${ALICE}. ` +
+      `manage_workspace list with email ${ALICE} shows the files there.`);
+    expect(message).not.toContain('bob only');
+  });
+
+  it('delete says the folder holds no such file', async () => {
+    const message = await failure({ operation: 'delete', email: ALICE, filename: 'x.pdf' });
+
+    expect(message).toBe(
+      `No file named "x.pdf" in the workspace folder of ${ALICE}. ` +
+      `manage_workspace list with email ${ALICE} shows the files there.`);
+  });
+
+  it('delete points to a root file of that name, and leaves it', async () => {
+    const message = await failure({ operation: 'delete', email: ALICE, filename: 'old-invoice.txt' });
+
+    expect(message).toContain(`No file named "old-invoice.txt" in the workspace folder of ${ALICE}.`);
+    expect(message).toContain('A file of that name from before per-account folders is deleted without email.');
+    expect(message).not.toContain(base);
+    await expect(fs.readFile(path.join(root, 'old-invoice.txt'), 'utf8')).resolves.toBe('from an earlier release');
+  });
+
+  it('move and compress say the same', async () => {
+    for (const params of [
+      { operation: 'move', email: ALICE, source: 'x.pdf', destination: 'y.pdf' },
+      { operation: 'compress', email: ALICE, filename: 'x.pdf' },
+    ]) {
+      const message = await failure(params);
+      expect(message).toMatch(/^No file named "x\.pdf" in the workspace folder of alice@example\.com, nor among/);
+      expect(message).not.toContain(base);
+    }
   });
 });
