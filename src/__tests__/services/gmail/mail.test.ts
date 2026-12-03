@@ -44,9 +44,21 @@ function originalMessage(from = 'alice@test.com') {
   };
 }
 
+/** An original whose sender and body carry characters HTML treats as markup. */
+function originalWithMarkup() {
+  const original = originalMessage('Alice <alice@test.com>');
+  original.payload.body.data = Buffer.from('Line one\r\nSam <sam@test.com> & co').toString('base64url');
+  return original;
+}
+
 /** The RFC 5322 bytes we actually handed to Google. */
 function sentMessage(): string {
   return (mockUpload.mock.calls[0][3] as { media: Buffer }).media.toString('utf-8');
+}
+
+/** The body we handed to Google, decoded. Single-part messages only. */
+function sentBody(): string {
+  return Buffer.from(sentMessage().split('\r\n\r\n')[1], 'base64').toString('utf-8');
 }
 
 /** The upload metadata — this is where threadId rides. */
@@ -102,6 +114,51 @@ describe('forwardMail', () => {
 
     await forwardMail(ACCOUNT, { messageId: 'msg-1', to: 'dave@test.com', includeAttachments: false });
     expect(headerLine(sentMessage(), 'Subject')).toBe('Fwd: Quarterly numbers');
+  });
+
+  const FORWARDED_TEXT =
+    '---------- Forwarded message ---------\n' +
+    'From: Alice <alice@test.com>\n' +
+    'Date: Mon, 6 Jul 2026 10:00:00 -0500\n' +
+    'Subject: Quarterly numbers\n' +
+    `To: ${ACCOUNT}, bob@test.com\n` +
+    'Cc: carol@test.com\n' +
+    '\n' +
+    'Line one\r\nSam <sam@test.com> & co';
+
+  it('an HTML forward escapes the forwarded header and original, keeping line breaks', async () => {
+    mockCall.mockResolvedValue(originalWithMarkup());
+
+    await forwardMail(ACCOUNT, {
+      messageId: 'msg-1', to: 'dave@test.com', body: '<p>FYI</p>', html: true, includeAttachments: false,
+    });
+
+    expect(sentBody()).toBe(
+      '<p>FYI</p><br><br>---------- Forwarded message ---------<br>' +
+      'From: Alice &lt;alice@test.com&gt;<br>' +
+      'Date: Mon, 6 Jul 2026 10:00:00 -0500<br>' +
+      'Subject: Quarterly numbers<br>' +
+      `To: ${ACCOUNT}, bob@test.com<br>` +
+      'Cc: carol@test.com<br>' +
+      '<br>' +
+      'Line one<br>Sam &lt;sam@test.com&gt; &amp; co',
+    );
+  });
+
+  it('an HTML forward without a note starts at the forwarded header', async () => {
+    mockCall.mockResolvedValue(originalWithMarkup());
+
+    await forwardMail(ACCOUNT, { messageId: 'msg-1', to: 'dave@test.com', html: true, includeAttachments: false });
+
+    expect(sentBody()).toMatch(/^---------- Forwarded message ---------<br>From: Alice &lt;/);
+  });
+
+  it('a plain forward keeps the header and original as they are', async () => {
+    mockCall.mockResolvedValue(originalWithMarkup());
+
+    await forwardMail(ACCOUNT, { messageId: 'msg-1', to: 'dave@test.com', body: 'FYI', includeAttachments: false });
+
+    expect(sentBody()).toBe(`FYI\n\n${FORWARDED_TEXT}`);
   });
 });
 
@@ -190,6 +247,17 @@ describe('replyMail', () => {
     const msg = sentMessage();
     expect(headerLine(msg, 'To')).toBe('alice@test.com');
     expect(headerLine(msg, 'Cc')).not.toContain('alice@test.com');
+  });
+
+  it('an HTML reply quotes the original escaped, line by line, after the attribution', async () => {
+    mockCall.mockResolvedValue(originalWithMarkup());
+
+    await replyMail(ACCOUNT, { messageId: 'msg-1', body: '<p>ok</p>', html: true });
+
+    expect(sentBody()).toBe(
+      '<p>ok</p><br>On Mon, 6 Jul 2026 10:00:00 -0500, Alice &lt;alice@test.com&gt; wrote:<br>' +
+      '<blockquote>Line one<br>Sam &lt;sam@test.com&gt; &amp; co</blockquote>',
+    );
   });
 });
 
