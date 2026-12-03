@@ -7,13 +7,12 @@
  * - Custom handlers: send/reply use specific response formatting
  */
 
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { writeFile } from 'node:fs/promises';
 
 import { call } from '../../google/client.js';
 import { formatEmailList, formatEmailDetail, extractBodyFromPayload, extractAttachments, decodeSnippet, truncate, formatShortDate, type EmailBodyFormat } from '../../server/formatting/markdown.js';
 import { requireString, clamp } from '../../server/handlers/validate.js';
-import { ensureWorkspaceDir, resolveWorkspacePath, verifyPathSafety } from '../../executor/workspace.js';
+import { prepareAccountWrite } from '../../executor/workspace.js';
 import { handleGetAttachment, handleViewAttachment } from './attachments.js';
 import { hydrateMessages, hydrateDrafts } from './hydrate.js';
 import {
@@ -387,11 +386,7 @@ export const gmailPatch: ServicePatch = {
       }
       doc.push('', '---', '', bodyText || '(no text body found)', '');
 
-      const wsStatus = await ensureWorkspaceDir();
-      if (!wsStatus.valid) throw new Error(`Workspace invalid: ${wsStatus.warning}`);
-      const outputPath = resolveWorkspacePath(filename);
-      await verifyPathSafety(outputPath);
-      await mkdir(dirname(outputPath), { recursive: true });
+      const outputPath = await prepareAccountWrite(account, filename);
       await writeFile(outputPath, doc.join('\n'), 'utf-8');
 
       return {

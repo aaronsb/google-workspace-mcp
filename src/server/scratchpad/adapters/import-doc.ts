@@ -10,8 +10,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { call, download } from '../../../google/client.js';
-import { resolveWorkspacePath, verifyPathSafety } from '../../../executor/workspace.js';
-import { ensureWorkspaceDir } from '../../../executor/workspace.js';
+import { prepareAccountWrite, resolveAccountPath, verifyPathSafety, ensureAccountWorkspace } from '../../../executor/workspace.js';
 import type { HandlerResponse } from '../../handler.js';
 import type { ScratchpadManager } from '../manager.js';
 
@@ -60,10 +59,11 @@ async function importDocMarkdown(
     const markdown = await fs.readFile(tmpPath, 'utf-8');
 
     // Strip base64 data URIs, save to workspace, register as attachments
-    const { cleanedLines, attachmentCount } = await stripBase64Images(markdown, scratchpads, scratchpadId);
+    const { cleanedLines, attachmentCount } = await stripBase64Images(markdown, scratchpads, scratchpadId, email);
 
     scratchpads.appendRawLines(scratchpadId, cleanedLines);
     scratchpads.setFormat(scratchpadId, 'markdown');
+    scratchpads.recordSource(scratchpadId, email);
 
     const attNote = attachmentCount > 0 ? ` (${attachmentCount} embedded image(s) extracted as attachments)` : '';
     return {
@@ -115,6 +115,7 @@ async function importDocJson(
       account: email,
       revisionId,  // optimistic-concurrency seed for batchUpdate (#79)
     });
+    scratchpads.recordSource(scratchpadId, email);
 
     return {
       text: `Imported doc as JSON (${lines.length} lines, ${tabCount} tab(s)) into scratchpad ${scratchpadId}.\n` +
@@ -144,13 +145,14 @@ function countTabs(tabs: unknown): number {
 }
 
 /**
- * Strip base64 data URIs from markdown, save images to workspace,
- * and register as attachments in the scratchpad side-table.
+ * Strip base64 data URIs from markdown, save images to the account's workspace folder,
+ * and register them as attachments the scratchpad owns.
  */
 async function stripBase64Images(
   markdown: string,
   scratchpads: ScratchpadManager,
   scratchpadId: string,
+  account: string,
 ): Promise<{ cleanedLines: string[]; attachmentCount: number }> {
   // Collect all matches first (can't use async in replace callback)
   const pattern = /!\[([^\]]*)\]\(data:(image\/[^;]+);base64,([A-Za-z0-9+/=\s]+)\)/g;
@@ -164,15 +166,12 @@ async function stripBase64Images(
     return { cleanedLines: markdown.split('\n'), attachmentCount: 0 };
   }
 
-  const wsStatus = await ensureWorkspaceDir();
-  if (!wsStatus.valid) {
-    throw new Error(`Workspace directory invalid: ${wsStatus.warning}`);
-  }
+  const accountDir = await ensureAccountWorkspace(account);
   // Check every image path before writing any, so a refused import leaves nothing behind
   const shortId = scratchpadId.replace('sp-', '');
   const filenames = matches.map(({ mimeType }, i) => `${shortId}-image-${i + 1}.${mimeType.split('/')[1] ?? 'png'}`);
   for (const filename of filenames) {
-    await verifyPathSafety(resolveWorkspacePath(filename));
+    await verifyPathSafety(resolveAccountPath(account, filename), accountDir);
   }
   let cleaned = markdown;
 
@@ -182,7 +181,7 @@ async function stripBase64Images(
 
     // Decode and write to workspace
     const buffer = Buffer.from(data.replace(/\s/g, ''), 'base64');
-    const filePath = resolveWorkspacePath(filename);
+    const filePath = await prepareAccountWrite(account, filename);
     await fs.writeFile(filePath, buffer);
 
     // Register in side-table — use returned refId to avoid mismatch
@@ -192,6 +191,7 @@ async function stripBase64Images(
       mimeType,
       size: buffer.length,
       location: filePath,
+      owned: true,
     });
 
     const refId = attachResult?.refId ?? `att-${i + 1}`;

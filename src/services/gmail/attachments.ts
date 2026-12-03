@@ -92,7 +92,7 @@ export async function handleGetAttachment(
   const filename = requireString(params, 'filename');
 
   const { buffer, match } = await fetchAttachmentData(messageId, filename, account);
-  const output = await saveToWorkspace(filename, buffer, match.mimeType);
+  const output = await saveToWorkspace(account, filename, buffer, match.mimeType);
 
   return {
     text: formatFileOutput(output),

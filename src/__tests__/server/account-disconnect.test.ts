@@ -36,6 +36,7 @@ import { getScratchpadManager } from '../../server/scratchpad/handler.js';
 import { getSessionTracker, sessionContext } from '../../server/session/index.js';
 import { handleToolCall } from '../../server/handler.js';
 import { call } from '../../google/client.js';
+import { accountWorkspaceDir } from '../../executor/workspace.js';
 
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -83,11 +84,14 @@ function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<R
 }
 
 let tmp: string;
+const originalWorkspaceDir = process.env.WORKSPACE_DIR;
 
 beforeEach(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'gwmcp-disconnect-'));
   process.env.XDG_CONFIG_HOME = path.join(tmp, 'config');
   process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+  // Removal deletes a workspace folder: keep it pointed at the temporary directory.
+  process.env.WORKSPACE_DIR = path.join(tmp, 'workspace');
   requests = [];
   revokeAnswer = () => Promise.resolve(new Response('', { status: 200 }));
   tokenAnswer = granted;
@@ -99,6 +103,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllGlobals();
+  if (originalWorkspaceDir === undefined) delete process.env.WORKSPACE_DIR;
+  else process.env.WORKSPACE_DIR = originalWorkspaceDir;
   await fs.rm(tmp, { recursive: true, force: true });
 });
 
@@ -241,6 +247,82 @@ describe('disconnectAccount', () => {
 
   it('fails as not found when the server holds neither a registry entry nor a credential', async () => {
     await expect(disconnectAccount('nobody@example.com')).rejects.toThrow(/not found/);
+  });
+});
+
+// Removal deletes the account's workspace folder, and the scratchpads its imports filled
+// along with the files they wrote (ADR-206).
+describe('disconnectAccount and the workspace', () => {
+  async function filesIn(email: string, names: string[]): Promise<string> {
+    const dir = accountWorkspaceDir(email);
+    await fs.mkdir(dir, { recursive: true });
+    for (const name of names) await fs.writeFile(path.join(dir, name), name);
+    return dir;
+  }
+
+  it('deletes the account\'s folder and nothing else', async () => {
+    await twoConnectedAccounts();
+    const goneDir = await filesIn(GONE, ['invoice.pdf', 'notes.md']);
+    const keptDir = await filesIn(KEPT, ['report.pdf']);
+    const root = path.dirname(goneDir);
+    await fs.writeFile(path.join(root, 'older.txt'), 'from an earlier release');
+
+    const result = await disconnectAccount(GONE);
+
+    expect(result.workspaceFolder).toEqual({ status: 'deleted', path: goneDir });
+    expect((await fs.readdir(root)).sort()).toEqual([path.basename(keptDir), 'older.txt']);
+    expect(await fs.readdir(keptDir)).toEqual(['report.pdf']);
+  });
+
+  it('says so in the remove response', async () => {
+    await twoConnectedAccounts();
+    await filesIn(GONE, ['invoice.pdf']);
+
+    const response = await handleAccounts({ operation: 'remove', email: GONE });
+
+    expect(response.text).toMatch(/Local data cleared: .*workspace folder/);
+    expect(response.refs.workspaceFolder).toBe('deleted');
+  });
+
+  it('refuses a folder that is a symlink, leaves its target, and finishes the rest', async () => {
+    await twoConnectedAccounts();
+    const keptDir = await filesIn(KEPT, ['report.pdf']);
+    await fs.symlink(keptDir, accountWorkspaceDir(GONE));
+
+    const result = await disconnectAccount(GONE);
+
+    expect(result.workspaceFolder).toMatchObject({ status: 'refused' });
+    expect(await fs.readdir(keptDir)).toEqual(['report.pdf']);
+    expect(await hasCredential(GONE)).toBe(false);
+  });
+
+  it('discards a scratchpad an import filled from the account, and deletes the file it wrote', async () => {
+    await twoConnectedAccounts();
+    const scratchpads = getScratchpadManager();
+    const goneDir = await filesIn(GONE, ['sp-attachment.pdf']);
+    const imported = scratchpads.create({ content: 'an email body' });
+    scratchpads.recordSource(imported, GONE);
+    scratchpads.attach(imported, {
+      source: 'import', filename: 'sp-attachment.pdf', mimeType: 'application/pdf', size: 1,
+      location: path.join(goneDir, 'sp-attachment.pdf'), owned: true,
+    });
+    const typed = scratchpads.create({ content: 'typed' });
+
+    const result = await disconnectAccount(GONE);
+
+    expect(scratchpads.get(imported)).toBeNull();
+    expect(scratchpads.get(typed)).not.toBeNull();
+    expect(result.discardedScratchpads).toBe(2); // the bound one and the imported one
+    await expect(fs.stat(path.join(goneDir, 'sp-attachment.pdf'))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('removes an address whose workspace folder is all that is left', async () => {
+    const dir = await filesIn('leftover@example.com', ['old.pdf']);
+
+    const result = await disconnectAccount('leftover@example.com');
+
+    expect(result.workspaceFolder.status).toBe('deleted');
+    await expect(fs.stat(dir)).rejects.toThrow(/ENOENT/);
   });
 });
 

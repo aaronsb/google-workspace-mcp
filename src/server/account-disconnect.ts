@@ -7,6 +7,7 @@
  *
  * References:
  * - ADR-205: what removal and a revocation from Google's side clear, and in what order.
+ * - ADR-206: removal deletes the account's workspace folder.
  */
 
 import {
@@ -15,6 +16,7 @@ import {
 import { unregisterAccount } from '../accounts/registry.js';
 import { revokeToken, type RevocationResult } from '../accounts/oauth.js';
 import { invalidateToken, setRevocationHandler } from '../accounts/token-service.js';
+import { removeAccountWorkspace, type FolderRemoval } from '../executor/workspace.js';
 import { getScratchpadManager } from './scratchpad/handler.js';
 import { getSessionTracker, invalidateAccountListCache } from './session/index.js';
 
@@ -30,14 +32,17 @@ export interface DisconnectResult {
    * token, existed and was deleted.
    */
   removedDisconnectedRecord: boolean;
-  /** Scratchpads discarded because their live binding named the account. */
+  /** Scratchpads discarded because they held content from the account. */
   discardedScratchpads: number;
+  /** What happened to the account's workspace folder. */
+  workspaceFolder: FolderRemoval;
 }
 
 /**
  * Clear what the running server holds in memory for an account: the cached access
- * token, scratchpads bound to it, the session tracker's counts and next event, and the
- * cached account list. Returns how many scratchpads were discarded.
+ * token, scratchpads holding its content (and the files their imports wrote), the
+ * session tracker's counts and next event, and the cached account list. Returns how
+ * many scratchpads were discarded.
  */
 export function forgetAccountState(email: string): { discardedScratchpads: number } {
   invalidateToken(email);
@@ -58,12 +63,14 @@ export function installRevocationHandling(): void {
 
 /**
  * Remove an account: revoke its refresh token at Google, then delete its registry entry,
- * its credential file or the record of its access level, and clear its in-memory state.
+ * its credential file or the record of its access level, clear its in-memory state, and
+ * delete its workspace folder.
  *
  * The local steps run whatever Google answers, so an unreachable Google or a token it
  * already considers dead never leaves data behind. The result says whether revocation
- * went through. Throws only when the server holds none of a registry entry, a credential
- * and a record for the address.
+ * went through, and whether the workspace folder was deleted or refused. Throws only
+ * when the server holds none of a registry entry, a credential, a record and a
+ * workspace folder for the address.
  */
 export async function disconnectAccount(email: string): Promise<DisconnectResult> {
   const revocation = await revokeStoredGrant(email);
@@ -71,13 +78,15 @@ export async function disconnectAccount(email: string): Promise<DisconnectResult
   const removedCredential = await removeCredential(email);
   const removedDisconnectedRecord = await removeDisconnectedRecord(email);
   const { discardedScratchpads } = forgetAccountState(email);
+  const workspaceFolder = await removeAccountWorkspace(email);
 
-  if (!removedRegistryEntry && !removedCredential && !removedDisconnectedRecord) {
+  if (!removedRegistryEntry && !removedCredential && !removedDisconnectedRecord && workspaceFolder.status === 'absent') {
     throw new Error(`Account ${email} not found`);
   }
 
   return {
     email, revocation, removedRegistryEntry, removedCredential, removedDisconnectedRecord, discardedScratchpads,
+    workspaceFolder,
   };
 }
 

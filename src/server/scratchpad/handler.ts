@@ -13,7 +13,7 @@ import {
 } from './adapters/index.js';
 import { call } from '../../google/client.js';
 import { evaluatePolicies, type OperationInfo } from '../../factory/safety.js';
-import { resolveWorkspacePath, verifyPathSafety } from '../../executor/workspace.js';
+import { registeredAccount, resolveAccountRead } from '../../executor/workspace.js';
 import { lookupMimeType } from '../../services/gmail/mime.js';
 import { downloadToWorkspace } from '../../services/drive/workspace-download.js';
 import type { HandlerResponse } from '../handler.js';
@@ -532,23 +532,23 @@ async function handleAttach(params: Record<string, unknown>): Promise<HandlerRes
   }
 
   // Every attachment is a workspace file by the time it reaches the side-table: a Drive
-  // file is downloaded into the workspace here, so its file ID only ever reaches the
-  // Drive API and `location` is always a contained path the send adapters can trust.
+  // file is downloaded into the account's workspace folder here, so its file ID only
+  // ever reaches the Drive API and `location` is always a contained path. The send
+  // adapters still check it against the sending account before reading it.
   let filename: string;
   let location: string;
   let size: number;
+  const email = params.email as string | undefined;
   try {
     if (source === 'workspace') {
       const given = params.filename as string | undefined;
-      if (!given) return error('filename is required for workspace attachments.');
-      location = resolveWorkspacePath(given);
-      await verifyPathSafety(location);
+      if (!given || !email) return error('filename and email (the account whose workspace folder holds the file) are required for workspace attachments.');
+      ({ path: location } = await resolveAccountRead(await registeredAccount(email), given));
       filename = given;
     } else {
       const fileId = params.fileId as string | undefined;
-      const account = params.email as string | undefined;
-      if (!fileId || !account) return error('fileId and email are required for drive attachments.');
-      ({ filename, path: location } = await downloadToWorkspace(fileId, account));
+      if (!fileId || !email) return error('fileId and email are required for drive attachments.');
+      ({ filename, path: location } = await downloadToWorkspace(fileId, await registeredAccount(email)));
     }
     size = (await fs.stat(location)).size;
   } catch (err) {

@@ -48,6 +48,7 @@ export async function importSheet(
 
     scratchpads.appendRawLines(scratchpadId, csvLines);
     scratchpads.setFormat(scratchpadId, 'csv');
+    scratchpads.recordSource(scratchpadId, email);
 
     return {
       text: `Imported sheet as CSV (${csvLines.length} rows) into scratchpad ${scratchpadId}.`,

@@ -47,7 +47,7 @@ operations:
     params:
       filePath:
         type: string
-        description: "Local file path to upload"
+        description: "File in the account's workspace folder to upload (a name, or an absolute path inside that folder); falls back to a file from before per-account folders"
         required: true
       name:
         type: string
@@ -79,7 +79,7 @@ operations:
         required: true
       outputPath:
         type: string
-        description: "Local path to save the file"
+        description: "Where to save the file, relative to the account's workspace folder"
     defaults:
       alt: media
       supportsAllDrives: true
@@ -160,7 +160,7 @@ operations:
         required: true
       outputPath:
         type: string
-        description: "Local path to save the file"
+        description: "Where to save the file, relative to the account's workspace folder"
     defaults:
       supportsAllDrives: true
 

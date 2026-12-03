@@ -4,9 +4,7 @@
  * sending. Without attachments, sends directly.
  */
 
-import * as path from 'node:path';
 import { sendMail } from '../../../services/gmail/mail.js';
-import { getWorkspaceDir } from '../../../executor/workspace.js';
 import type { HandlerResponse } from '../../handler.js';
 import type { ScratchpadManager } from '../manager.js';
 import { nextSteps } from '../../formatting/next-steps.js';
@@ -37,28 +35,27 @@ export async function sendEmail(
     };
   }
 
-  // sendMail() takes WORKSPACE-RELATIVE names — it resolves and path-safety-checks
-  // them itself. The side-table stores absolute locations, so relativise them here.
+  // The side-table holds resolved paths. sendMail() checks each is in the sending
+  // account's workspace folder (or a root file from before per-account folders).
   const attachments = scratchpads.getAttachments(scratchpadId);
-  const wsDir = getWorkspaceDir();
-  const attachmentNames = attachments
-    ? [...attachments.values()].filter(a => a.location).map(a => path.relative(wsDir, a.location))
+  const attachmentFiles = attachments
+    ? [...attachments.values()].filter(a => a.location).map(a => a.location)
     : [];
 
   try {
     // Attachments present → draft, so the agent can review before it goes out.
-    const isDraft = attachmentNames.length > 0;
+    const isDraft = attachmentFiles.length > 0;
     const data = await sendMail(email, {
       to,
       subject,
       body: content,
       cc,
       bcc,
-      ...(isDraft ? { draft: true, attachments: attachmentNames } : {}),
+      ...(isDraft ? { draft: true, attachmentFiles } : {}),
     });
 
     if (isDraft) {
-      const attNote = ` (${attachmentNames.length} attachment(s))`;
+      const attNote = ` (${attachmentFiles.length} attachment(s))`;
       return {
         text: `Draft created for ${to}${attNote}.\n\n**Subject:** ${subject}\n**Draft ID:** ${data.id ?? 'unknown'}\n\n` +
           `_Draft with attachments saved to Gmail. Review and send from Gmail or use manage_email to send the draft._` +

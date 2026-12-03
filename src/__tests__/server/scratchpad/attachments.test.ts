@@ -16,14 +16,17 @@ import * as path from 'node:path';
 
 vi.mock('../../../google/client.js');
 import { mockCall, mockDownload } from '../handlers/__mocks__/client.js';
+import { registerAccounts } from '../../support/registry.js';
 
 const { handleScratchpad, getScratchpadManager } = await import('../../../server/scratchpad/handler.js');
 
 const ACCOUNT = 'someone@example.com';
 const root = path.join(os.tmpdir(), `gws-attach-${process.pid}-${Date.now()}`);
 const workspace = path.join(root, 'workspace');
+const accountDir = path.join(workspace, 'someone_at_example_dot_com');
 const outside = path.join(root, 'outside');
 const originalWorkspaceDir = process.env.WORKSPACE_DIR;
+let restoreRegistry: () => void = () => {};
 
 /** Drive answers files.get metadata with `meta`, and writes `bytes` on download. */
 function driveServes(meta: { name: string; mimeType: string }, bytes = 'drive bytes'): void {
@@ -38,14 +41,20 @@ async function listWorkspace(): Promise<string[]> {
   return (await fs.readdir(workspace, { recursive: true })).sort();
 }
 
+async function listAccountFolder(): Promise<string[]> {
+  return (await fs.readdir(accountDir, { recursive: true })).sort();
+}
+
 beforeEach(async () => {
   process.env.WORKSPACE_DIR = workspace;
   await fs.rm(root, { recursive: true, force: true });
   await fs.mkdir(workspace, { recursive: true });
   await fs.mkdir(outside, { recursive: true });
+  restoreRegistry = await registerAccounts(path.join(root, 'config'), [ACCOUNT]);
 });
 
 afterEach(() => {
+  restoreRegistry();
   mockCall.mockReset();
   mockDownload.mockReset();
 });
@@ -69,7 +78,7 @@ describe('attach with source drive', () => {
     expect(mockDownload).toHaveBeenCalledWith(
       'drive', 'files.get',
       expect.objectContaining({ fileId: 'drive-file-1', alt: 'media' }),
-      path.join(workspace, 'report.pdf'),
+      path.join(accountDir, 'report.pdf'),
       expect.objectContaining({ account: ACCOUNT }),
     );
     const att = getScratchpadManager().getAttachments(id)!.get(result.refs.refId as string)!;
@@ -78,7 +87,7 @@ describe('attach with source drive', () => {
       filename: 'report.pdf',
       mimeType: 'application/pdf',
       size: 4,
-      location: path.join(workspace, 'report.pdf'),
+      location: path.join(accountDir, 'report.pdf'),
     });
   });
 
@@ -111,8 +120,8 @@ describe('attach with source drive', () => {
     });
 
     const att = getScratchpadManager().getAttachments(id)!.get(result.refs.refId as string)!;
-    expect(path.dirname(att.location)).toBe(workspace);
-    expect(await listWorkspace()).toEqual([att.filename]);
+    expect(path.dirname(att.location)).toBe(accountDir);
+    expect(await listAccountFolder()).toEqual([att.filename]);
   });
 
   it('refuses a Google-native file before fetching any bytes', async () => {
@@ -148,11 +157,11 @@ describe('send to workspace', () => {
     await handleScratchpad({ operation: 'attach', scratchpadId: id, source: 'drive', fileId: 'f1', email: ACCOUNT });
 
     const result = await handleScratchpad({
-      operation: 'send', scratchpadId: id, target: 'workspace', targetParams: { filename: 'out/note.md' },
+      operation: 'send', scratchpadId: id, target: 'workspace', targetParams: { email: ACCOUNT, filename: 'out/note.md' },
     });
 
     expect(result.refs.attachmentsCopied).toBe(1);
-    expect(await fs.readFile(path.join(workspace, 'out', 'chart.png'), 'utf-8')).toBe('png');
+    expect(await fs.readFile(path.join(accountDir, 'out', 'chart.png'), 'utf-8')).toBe('png');
   });
 
   // The side-table can only hold workspace paths now; these cases plant a bad entry
@@ -166,29 +175,30 @@ describe('send to workspace', () => {
     });
 
     const result = await handleScratchpad({
-      operation: 'send', scratchpadId: id, target: 'workspace', targetParams: { filename: 'note.md' },
+      operation: 'send', scratchpadId: id, target: 'workspace', targetParams: { email: ACCOUNT, filename: 'note.md' },
     });
 
     expect(result.refs.attachmentsCopied).toBe(0);
     expect(result.refs.attachmentsFailed).toEqual([expect.stringContaining('att-1 (secret.txt)')]);
     expect(result.text).toContain('1 attachment(s) not copied');
-    expect(await listWorkspace()).toEqual(['note.md']);
+    expect(await listAccountFolder()).toEqual(['note.md']);
   });
 
   it('keeps a traversal filename from writing outside the workspace', async () => {
-    await fs.writeFile(path.join(workspace, 'inside.txt'), 'inside');
+    await fs.mkdir(accountDir, { recursive: true });
+    await fs.writeFile(path.join(accountDir, 'inside.txt'), 'inside');
     const id = getScratchpadManager().create({ content: 'body' });
     getScratchpadManager().attach(id, {
       source: 'drive', filename: '../outside/planted.txt', mimeType: 'text/plain', size: 6,
-      location: path.join(workspace, 'inside.txt'),
+      location: path.join(accountDir, 'inside.txt'),
     });
 
     const result = await handleScratchpad({
-      operation: 'send', scratchpadId: id, target: 'workspace', targetParams: { filename: 'note.md' },
+      operation: 'send', scratchpadId: id, target: 'workspace', targetParams: { email: ACCOUNT, filename: 'note.md' },
     });
 
     expect(result.refs.attachmentsCopied).toBe(1);
     expect(await fs.readdir(outside)).toEqual([]);
-    expect(await listWorkspace()).toEqual(['inside.txt', 'note.md', 'planted.txt']);
+    expect(await listAccountFolder()).toEqual(['inside.txt', 'note.md', 'planted.txt']);
   });
 });

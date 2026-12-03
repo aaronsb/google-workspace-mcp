@@ -9,7 +9,7 @@
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { ensureWorkspaceDir, resolveWorkspacePath, verifyPathSafety } from './workspace.js';
+import { prepareAccountWrite } from './workspace.js';
 import type { ContentBlock } from '../server/formatting/markdown.js';
 
 /** MIME types and extensions considered text-safe for inline return. */
@@ -89,21 +89,16 @@ export interface FileOutputResult {
 }
 
 /**
- * Save a buffer to the workspace directory and optionally return text content inline.
+ * Save a buffer to the account's workspace folder and optionally return text content
+ * inline.
  */
 export async function saveToWorkspace(
+  account: string,
   filename: string,
   buffer: Buffer,
   mimeType?: string,
 ): Promise<FileOutputResult> {
-  const wsStatus = await ensureWorkspaceDir();
-  if (!wsStatus.valid) {
-    throw new Error(`Workspace directory invalid: ${wsStatus.warning}`);
-  }
-
-  const outputPath = resolveWorkspacePath(filename);
-  await verifyPathSafety(outputPath);
-  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  const outputPath = await prepareAccountWrite(account, filename);
   await fs.writeFile(outputPath, buffer);
 
   const result: FileOutputResult = {

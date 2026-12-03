@@ -322,9 +322,17 @@ Follows the XDG Base Directory Specification:
 |------|----------|
 | Account registry | `~/.config/google-workspace-mcp/accounts.json` |
 | Credentials | `~/.local/share/google-workspace-mcp/credentials/` |
-| Workspace (file exchange) | `~/.local/share/google-workspace-mcp/workspace/` |
+| Workspace (file exchange) | `~/.local/share/google-workspace-mcp/workspace/`, or the folder `WORKSPACE_DIR` names |
 
 Credentials are per-account files holding standard OAuth tokens. No secrets are stored in the project directory.
+
+The workspace holds the files the server writes for you: attachments, archived messages, Drive downloads and exports, and what you or your agent save there. Each account has its own folder inside it, named like its credential file (`workspace/you_at_example_dot_com/`), and a file always lands in the folder of the account that fetched it. Folders are kept only for accounts you have registered, under the address as `manage_accounts list` shows it. A tool reading a workspace file by name looks only in the calling account's folder, so no file name, in any case, reaches another account's files; a call that names another account in `email` acts as that account, as every Gmail and Drive call does.
+
+The server creates account folders, and the workspace folder itself when it creates it, readable by you alone (mode 0700). It does not change a workspace folder that already exists, such as one you chose with `WORKSPACE_DIR`; if other users on the machine can read it, the server says so once on stderr when it starts.
+
+Removing an account (`manage_accounts remove`) deletes its workspace folder along with its credential.
+
+Files written by releases before per-account folders stay at the top of the workspace, because nothing records which account they came from, so removing an account does not delete them. `manage_workspace list` shows them apart, as from before per-account folders. A tool reading a name that is not in the account's folder still finds such a file, so existing attachments keep working. Delete them with `manage_workspace delete` and no `email`, move one into an account's folder with `manage_workspace move`, or remove them by hand.
 
 ## Under the hood
 

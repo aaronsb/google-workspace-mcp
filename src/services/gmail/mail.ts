@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 import { call, upload } from '../../google/client.js';
-import { resolveWorkspacePath, verifyPathSafety } from '../../executor/workspace.js';
+import { resolveAccountRead, verifyAccountReadable } from '../../executor/workspace.js';
 import { buildMimeMessage, lookupMimeType, type MimeAttachment } from './mime.js';
 
 /**
@@ -30,16 +30,34 @@ export interface SendOptions {
   cc?: string;
   bcc?: string;
   html?: boolean;
-  /** Workspace filenames. */
+  /** Workspace filenames, resolved in the account's workspace folder. */
   attachments?: string[];
+  /**
+   * Absolute paths the server resolved earlier (a scratchpad's attachments). Each must
+   * still be in the account's workspace folder, or a root file from before per-account
+   * folders.
+   */
+  attachmentFiles?: string[];
   draft?: boolean;
 }
 
-/** Read workspace attachments, fenced by our own path safety check. */
-async function loadAttachments(names: string[]): Promise<MimeAttachment[]> {
-  const parts = await Promise.all(names.map(async (name) => {
-    const filePath = resolveWorkspacePath(name);
-    await verifyPathSafety(filePath);          // the workspace fence — attachments cannot escape it
+/**
+ * Read attachments, fenced to the account: a name resolves in the account's workspace
+ * folder (falling back to a root file from before per-account folders), and an already
+ * resolved path must lie in one of those two places. Another account's folder is never
+ * read.
+ */
+async function loadAttachments(
+  account: string,
+  names: string[] = [],
+  files: string[] = [],
+): Promise<MimeAttachment[]> {
+  const targets = [
+    ...names.map(name => async () => ({ name, path: (await resolveAccountRead(account, name)).path })),
+    ...files.map(file => async () => ({ name: basename(file), path: (await verifyAccountReadable(account, file)).path })),
+  ];
+  const parts = await Promise.all(targets.map(async (target) => {
+    const { name, path: filePath } = await target();
     const data = await readFile(filePath);
     if (data.length === 0) {
       throw new Error(`Attachment "${name}" is empty (0 bytes). Gmail rejects empty parts.`);
@@ -101,7 +119,7 @@ async function deliver(
 }
 
 export async function sendMail(account: string, opts: SendOptions): Promise<Record<string, unknown>> {
-  const attachments = opts.attachments?.length ? await loadAttachments(opts.attachments) : [];
+  const attachments = await loadAttachments(account, opts.attachments, opts.attachmentFiles);
   const message = buildMimeMessage({
     to: opts.to, subject: opts.subject, body: opts.body,
     from: opts.from, cc: opts.cc, bcc: opts.bcc, html: opts.html,
@@ -263,7 +281,7 @@ export async function replyMail(account: string, opts: ReplyOptions): Promise<Re
     subject: rePrefix(original.subject),
     body: quoted,
     html: opts.html,
-    attachments: opts.attachments?.length ? await loadAttachments(opts.attachments) : [],
+    attachments: await loadAttachments(account, opts.attachments),
     inReplyTo: original.messageId,
     references: references || undefined,
   });
