@@ -60,6 +60,12 @@ The OAuth client is yours, so Google's terms for AI tools apply to you as its de
 
 The maintainer merges with a regular merge commit, so the branch's commits stay in the history. Keep each commit a step that makes sense on its own.
 
+### When the maintainer adds to your branch
+
+A pull request that is close often needs a little more to fit: a conflict with `main` resolved, a safety-policy check for a new way to send mail, a default adjusted. Rather than send it back, the maintainer may add commits to your branch. Your commits stay exactly as you wrote them: nothing is rebased, squashed or force-pushed. The maintainer's commits go on top, a comment on the pull request says what they add and why, and the pull request merges under your name.
+
+This needs "Allow edits by maintainers" left on, which GitHub turns on by default for a pull request from a fork. If you would rather make a change yourself, say so in the pull request.
+
 ### How the code was written
 
 State how the code was written: with AI agents, naming the model and the tool if you know them; by hand; or mixed, saying which parts. Nothing is rejected for how it was written. Every change runs the same gates and gets the same review.
