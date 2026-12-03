@@ -326,7 +326,7 @@ Follows the XDG Base Directory Specification:
 
 Credentials are per-account files holding standard OAuth tokens. No secrets are stored in the project directory.
 
-The workspace holds the files the server writes for you: attachments, archived messages, Drive downloads and exports, and what you or your agent save there. Each account has its own folder inside it, named like its credential file (`workspace/you_at_example_dot_com/`), and a file always lands in the folder of the account that fetched it. A tool reading a workspace file by name looks only in the calling account's folder, so one account never reads another account's files.
+The workspace holds the files the server writes for you: attachments, archived messages, Drive downloads and exports, and what you or your agent save there. Each account has its own folder inside it, named like its credential file (`workspace/you_at_example_dot_com/`), and a file always lands in the folder of the account that fetched it. Folders are kept only for accounts you have registered, under the address as `manage_accounts list` shows it. A tool reading a workspace file by name looks only in the calling account's folder, so no file name, in any case, reaches another account's files; a call that names another account in `email` acts as that account, as every Gmail and Drive call does.
 
 The server creates account folders, and the workspace folder itself when it creates it, readable by you alone (mode 0700). It does not change a workspace folder that already exists, such as one you chose with `WORKSPACE_DIR`; if other users on the machine can read it, the server says so once on stderr when it starts.
 

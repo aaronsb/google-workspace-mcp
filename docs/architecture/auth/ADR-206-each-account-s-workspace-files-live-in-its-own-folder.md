@@ -34,7 +34,7 @@ related:
 
 ## Summary
 
-- **Decided:** Every file the server writes to the workspace for an account goes under `<workspace root>/<account slug>/`, where the slug is the one the credential file is named by. Account folders are created mode 0700, and so is the workspace root when the server creates it. A tool that reads a workspace file by name looks in the calling account's folder; if the name is not there, it may fall back to a file of that name left at the root by an earlier release, but never to another account's folder. Removing an account deletes its folder. Scratchpad imports record the account they came from, so removal discards them, and discarding a scratchpad deletes the attachment and image files its imports wrote. Files written before this release stay at the root, listed by `manage_workspace` as pre-dating per-account folders, for the user to keep or delete.
+- **Decided:** Every file the server writes to the workspace for an account goes under `<workspace root>/<account slug>/`, where the slug is the one the credential file is named by. Folders are kept only for registered accounts, named from the address as the registry spells it. Account folders are created mode 0700, and so is the workspace root when the server creates it. A tool that reads a workspace file by name looks in the calling account's folder; if the name is not there, it may fall back to a file of that name left at the root by an earlier release. No file name, in any case, crosses into another account's folder; a call that names another account explicitly acts as that account, as every Gmail and Drive call does. Removing an account deletes its folder. Scratchpad imports record the account they came from, so removal discards them, and discarding a scratchpad deletes the attachment and image files its imports wrote. Files written before this release stay at the root, listed by `manage_workspace` as pre-dating per-account folders, for the user to keep or delete.
 - **Trades away:** A file one account downloaded cannot be attached or uploaded by another account without the user moving it. `manage_workspace` now needs to know the account for anything but listing and tidying the old root files. Files from before this release are not cleaned up by removal, because nothing says whose they are.
 - **One-way?** No. The layout can be changed again in one session; files already written under account folders would stay where they are.
 - **Probes:** *Confident:* removing an account should delete everything the server wrote for it on disk, with no question asked. *Not confident:* that letting an account's reads fall back to the old root files is wanted, rather than requiring the user to move them into an account folder first.
@@ -56,6 +56,10 @@ An account's files live in `<workspace root>/<slug>/`, where the slug is the cre
 
 A writer that took a workspace name before (`getAttachment`, `archive`, Drive `download` and `export`, scratchpad imports, scratchpad `send` to the workspace, `manage_workspace` writes) takes it the same way now, relative to the account's folder.
 
+Folders exist only for registered accounts, named from the address as the registry spells it, because a folder named any other way is one that removing the account does not find. Every `manage_workspace` operation that takes `email`, and the scratchpad's `attach` and its `send` to the workspace, resolve the address to a registered account, matching it without regard to case and using the registry's spelling: `Bob@Example.com` acts as a registered `bob@example.com`. An address no account is registered under is refused, with a pointer to `manage_accounts list`. Gmail and Drive writers use the address the call authenticated with, and the one place that creates folders refuses an account that is not registered or not spelled as the registry spells it, so no writer can create a stray folder.
+
+An address whose slug another address would also get has no folder. The slug drops `/` and `\` and spells `@` and `.` as `_at_` and `_dot_`, so `a.b@x.com` and `a_dot_b@x.com` would share a folder; an address holding any of those four, in any case, is refused. Credential files are named by the same slug and keep that collision, which predates this record.
+
 ### 2. Permissions
 
 Account folders are created mode 0700, and the workspace root is created 0700 when the server creates it. The server does not change the mode of a root that already exists, whether the user chose it through `WORKSPACE_DIR` or an earlier release created it. When an existing root is readable by its group or by other users, the server says so once on stderr at startup, naming the root and nothing inside it.
@@ -64,7 +68,9 @@ Account folders are created mode 0700, and the workspace root is created 0700 wh
 
 A tool that reads a workspace file by name (`manage_workspace read`, Gmail `send`, `reply` and `replyAll` attachments, Drive `upload`, scratchpad `attach` from the workspace, and the sources of `manage_workspace move`, `compress` and `decompress`) resolves the name in the calling account's folder. A scratchpad's attachments, which it holds as resolved paths, are checked against the sending account's folder before they are read.
 
-If the name is not in the account's folder, the reader falls back to a file of that name at the root, so attachments and downloads from before this release keep working by the names the user knows. The fallback only reaches root entries that are not account folders: an entry directly under the root whose name has the shape of a slug is an account folder and is never a fallback target, and the check runs on the resolved path, so a symlink at the root that points into an account folder is refused. Absolute paths and `..` segments never leave the account's folder or the root. Writes never fall back.
+If the name is not in the account's folder, the reader falls back to a file of that name at the root, so attachments and downloads from before this release keep working by the names the user knows. The fallback only reaches root entries that are not account folders: an entry directly under the root whose name has the shape of a slug is an account folder and is never a fallback target, and the check runs on the resolved path, so a symlink at the root that points into an account folder is refused. The shape is matched without regard to case. On a case-insensitive file system (WSL's `/mnt/c`, exFAT, vfat, SMB, ext4 with casefold) `BOB_AT_X_DOT_COM` opens Bob's folder, and Linux `realpath` keeps the case it was given, so the server recognises the name itself and does not rely on the file system to normalise it. Absolute paths and `..` segments never leave the account's folder or the root. Writes never fall back.
+
+The fence is on names, not on accounts. A file name a call passes cannot reach another account's folder, whatever the name holds. A call that names another account in `email` acts as that account, as every Gmail and Drive call does; the server serves one local user, and choosing the account is that user's agent's call.
 
 ### 4. Removal deletes the account's folder
 
@@ -74,7 +80,7 @@ When Google refuses an account's refresh token (`invalid_grant`, ADR-205 section
 
 ### 5. Files written before this release
 
-Files at the root stay where they are. Nothing records their account, so neither removal nor the server can attribute them. `manage_workspace list` shows them in a separate section as pre-dating per-account folders, and `manage_workspace read` and `delete` without an account act on them, so the user can read and delete them. Moving one into an account's folder adopts it.
+Files at the root stay where they are. Nothing records their account, so neither removal nor the server can attribute them. `manage_workspace list` shows them in a separate section as pre-dating per-account folders, and `manage_workspace read` and `delete` without an account act on them, so the user can read and delete them. When the root holds no entry of the name such a call gives, the error says so, names the registered accounts whose folder holds that name, and says to pass `email`; it names no other file. Moving one into an account's folder adopts it.
 
 ### 6. Scratchpads record their source account
 
@@ -85,7 +91,7 @@ Every import (email, Doc, Sheet, Drive file, Meet transcript) records the accoun
 ### Positive
 
 - Removing an account deletes everything the server wrote for it on disk since this release.
-- One account's tools no longer read what another account fetched.
+- A file name passed to one account's tools no longer reaches what another account fetched.
 - Files the server writes are no longer readable by other local users when the server created the folders.
 
 ### Negative
