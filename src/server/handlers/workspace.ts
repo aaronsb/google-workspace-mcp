@@ -151,12 +151,38 @@ async function requireAccount(params: Record<string, unknown>, operation: string
   return account;
 }
 
+/**
+ * A root file from before per-account folders, for a call that names no account: the
+ * name resolved at the root and checked to be no account's folder. When the root holds
+ * no such entry, the error says where the name might be instead, since a file the
+ * server saved for an account is in that account's folder: it names the registered
+ * accounts whose folder holds the name, and nothing else in those folders.
+ */
+async function resolveLegacyEntry(filename: string, operation: 'read' | 'delete'): Promise<string> {
+  const legacy = resolveLegacyPath(filename);
+  await verifyLegacyPath(legacy);
+  if (await fs.lstat(legacy).then(() => true, () => false)) return legacy;
+
+  const holders: string[] = [];
+  for (const { email } of await listAccounts()) {
+    try {
+      await fs.lstat(resolveAccountPath(email, filename));
+      holders.push(email);
+    } catch {
+      // not in this account's folder, or not an address a folder is kept for
+    }
+  }
+  const where = holders.length === 0
+    ? 'Files the server saves are kept in the folder of the account they belong to: pass email to name it.'
+    : `The folder${holders.length > 1 ? 's' : ''} of ${holders.join(' and ')} ` +
+      `hold${holders.length > 1 ? '' : 's'} a file of that name: pass email to ${operation} it.`;
+  throw new Error(`"${filename}" is not a file from before per-account folders. ${where}`);
+}
+
 /** A name to read: the account's (with the root fallback), or a root file when no account is named. */
 async function resolveRead(account: string | undefined, filename: string): Promise<WorkspaceRead> {
   if (account) return resolveAccountRead(account, filename);
-  const legacy = resolveLegacyPath(filename);
-  await verifyLegacyPath(legacy);
-  return { path: legacy, legacy: true };
+  return { path: await resolveLegacyEntry(filename, 'read'), legacy: true };
 }
 
 const LEGACY_MARK = ' _(from before per-account folders)_';
@@ -285,11 +311,11 @@ async function handleDelete(params: Record<string, unknown>): Promise<HandlerRes
     const dir = accountWorkspaceDir(account);
     filePath = resolveAccountPath(account, filename);
     checkInside = (p) => verifyPathSafety(p, dir);
+    await checkInside(filePath);
   } else {
-    filePath = resolveLegacyPath(filename);
+    filePath = await resolveLegacyEntry(filename, 'delete');
     checkInside = (p) => verifyLegacyPath(p);
   }
-  await checkInside(filePath);
 
   const stat = await fs.lstat(filePath);
 

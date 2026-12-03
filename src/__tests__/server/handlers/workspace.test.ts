@@ -181,6 +181,42 @@ describe('an account folder named in another case', () => {
   });
 });
 
+// Without `email`, read and delete reach only root files. A file the server saved for an
+// account is not one, and a bare ENOENT on the root path does not say so.
+describe('a name the root does not hold, without an account', () => {
+  beforeEach(async () => {
+    await write(path.join(aliceDir, 'report.pdf'), 'alice report');
+    await write(path.join(aliceDir, 'other.txt'), 'alice other');
+  });
+
+  for (const operation of ['read', 'delete']) {
+    it(`${operation} names the accounts whose folder holds it, and nothing else`, async () => {
+      await write(path.join(bobDir, 'report.pdf'), 'bob report');
+      const call = handleWorkspace({ operation, filename: 'report.pdf' });
+
+      await expect(call).rejects.toThrow(
+        `"report.pdf" is not a file from before per-account folders. ` +
+        `The folders of ${ALICE} and ${BOB} hold a file of that name: pass email to ${operation} it.`);
+      const message = await call.catch((err: Error) => err.message);
+      expect(message).not.toContain(root);
+      expect(message).not.toContain('other.txt');
+      expect(message).not.toMatch(/ENOENT/);
+      await expect(fs.readFile(path.join(aliceDir, 'report.pdf'), 'utf8')).resolves.toBe('alice report');
+    });
+
+    it(`${operation} says to pass email when no account holds it either`, async () => {
+      await expect(handleWorkspace({ operation, filename: 'missing.pdf' })).rejects.toThrow(
+        `"missing.pdf" is not a file from before per-account folders. ` +
+        'Files the server saves are kept in the folder of the account they belong to: pass email to name it.');
+    });
+  }
+
+  it('read names the one account whose folder holds it', async () => {
+    await expect(handleWorkspace({ operation: 'read', filename: 'report.pdf' })).rejects.toThrow(
+      `The folder of ${ALICE} holds a file of that name: pass email to read it.`);
+  });
+});
+
 describe('list', () => {
   it('shows one account\'s files, then the older root files apart', async () => {
     await write(path.join(aliceDir, 'mine.txt'), 'alice');
