@@ -19,7 +19,7 @@ considered:
   - operator: aaronsb
     said: "Agree: keep the access level without the token on invalid_grant, and default re-authentication to the stored level."
     via: session with the maintainer, 2026-12-02
-status: proposed
+status: accepted
 date: 2026-12-02
 deciders:
   - aaronsb

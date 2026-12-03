@@ -2,7 +2,7 @@
 contract: adr/v1
 kind: evidence
 capability: accounts
-status: proposed
+status: accepted
 date: 2026-12-02
 deciders:
   - aaronsb

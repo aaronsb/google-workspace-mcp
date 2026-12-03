@@ -20,7 +20,11 @@ basis:
 agent:
   name: claude-code
   model: claude-opus-5-5
-status: proposed
+considered:
+  - operator: aaronsb
+    said: "let's give each account it's own folder. it's likely that we're still assuming that our mcp server runs in one /user/ context that might have multiple accounts."
+    via: session with the maintainer, 2026-12-02
+status: accepted
 date: 2026-12-02
 deciders:
   - aaronsb
