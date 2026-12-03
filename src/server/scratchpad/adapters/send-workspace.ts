@@ -6,7 +6,8 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
-  accountWorkspaceDir, prepareAccountWrite, resolveAccountPath, verifyAccountReadable, verifyPathSafety,
+  accountWorkspaceDir, prepareAccountWrite, registeredAccount, resolveAccountPath, verifyAccountReadable,
+  verifyPathSafety,
 } from '../../../executor/workspace.js';
 import type { HandlerResponse } from '../../handler.js';
 import type { ScratchpadManager } from '../manager.js';
@@ -27,8 +28,8 @@ export async function sendWorkspace(
     return { text: `Scratchpad ${scratchpadId} not found.`, refs: { error: true } };
   }
 
-  const { email, filename } = targetParams;
-  if (!email || !filename) {
+  const { email: given, filename } = targetParams;
+  if (!given || !filename) {
     return {
       text: `Send failed: email (the account whose workspace folder receives the file) and filename are required for workspace target.\nScratchpad ${scratchpadId} is still active.`,
       refs: { error: true, scratchpadId },
@@ -36,6 +37,8 @@ export async function sendWorkspace(
   }
 
   try {
+    // This target reaches no Google API, so nothing has checked the address yet.
+    const email = await registeredAccount(given);
     const filePath = await prepareAccountWrite(email, filename);
     await fs.writeFile(filePath, content, 'utf-8');
 

@@ -60,6 +60,17 @@ export async function getAccount(email: string): Promise<Account | undefined> {
   return accounts.find(a => a.email === email);
 }
 
+/**
+ * The registered account an address names, matched without regard to case, as mail
+ * systems match addresses. An entry spelled exactly as given wins over one that differs
+ * only in case.
+ */
+export async function findRegisteredAccount(email: string): Promise<Account | undefined> {
+  const { accounts } = await readAccounts();
+  const folded = email.toLowerCase();
+  return accounts.find(a => a.email === email) ?? accounts.find(a => a.email.toLowerCase() === folded);
+}
+
 export async function addAccount(
   email: string,
   category: Account['category'] = 'personal',

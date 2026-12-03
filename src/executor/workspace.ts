@@ -5,9 +5,10 @@
  * are jailed to this directory. Prevents agents from accidentally operating on
  * home directories, document folders, or Google Drive mount points.
  *
- * Inside the root, each account has its own folder named by the slug its credential
- * file uses. Everything the server writes for an account goes there, a read by name
- * looks there first, and removing the account deletes the folder. Files that earlier
+ * Inside the root, each registered account has its own folder named by the slug its
+ * credential file uses, from the address as the registry spells it. Everything the
+ * server writes for an account goes there, a read by name looks there first, and
+ * removing the account deletes the folder. Files that earlier
  * releases wrote at the root stay there ("legacy" files): a read may fall back to one,
  * but never to another account's folder.
  *
@@ -19,6 +20,7 @@ import { statSync, type Stats } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { dataDir, emailToSlug } from './paths.js';
+import { findRegisteredAccount } from '../accounts/registry.js';
 
 /** Folders the server creates are readable by their owner only. */
 const PRIVATE_DIR_MODE = 0o700;
@@ -278,6 +280,24 @@ export function accountSlug(account: string): string {
   return slug;
 }
 
+/**
+ * The registered spelling of an address a workspace operation names. A folder exists
+ * only for a registered account, named from the address as the registry holds it, so
+ * removing the account always finds it: `Bob@X.com` resolves to a registered
+ * `bob@x.com`, and an address no account is registered under is refused.
+ */
+export async function registeredAccount(email: string): Promise<string> {
+  const account = await findRegisteredAccount(email);
+  if (!account) {
+    throw new Error(
+      `${email} is not a registered account: workspace files are kept only for registered accounts. ` +
+      'manage_accounts list shows them.',
+    );
+  }
+  accountSlug(account.email);
+  return account.email;
+}
+
 /** The account's folder, `<workspace root>/<slug>`. The one place it is worked out. */
 export function accountWorkspaceDir(account: string): string {
   return path.join(path.resolve(getWorkspaceDir()), accountSlug(account));
@@ -298,9 +318,17 @@ export function resolveAccountPath(account: string, filename: string): string {
 
 /**
  * Make sure the workspace root and the account's folder exist, and that the folder is a
- * real directory rather than a symlink. Returns the folder.
+ * real directory rather than a symlink. Returns the folder. Every folder the server
+ * creates is created here, so this is where an account that is not registered, or not
+ * spelled as the registry holds it, is refused: its folder would outlive the account's
+ * removal. Callers that take an address without authenticating it resolve it with
+ * registeredAccount first.
  */
 export async function ensureAccountWorkspace(account: string): Promise<string> {
+  const registered = await registeredAccount(account);
+  if (registered !== account) {
+    throw new Error(`${account} is registered as ${registered}: use that spelling`);
+  }
   const status = await ensureWorkspaceDir();
   if (!status.valid) throw new Error(`Workspace directory invalid: ${status.warning}`);
   const dir = accountWorkspaceDir(account);

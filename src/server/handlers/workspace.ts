@@ -21,7 +21,7 @@ import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import {
   accountWorkspaceDir, ensureAccountWorkspace, ensureWorkspaceDir, getWorkspaceDir,
-  isAccountFolderName, listAccountFolders, prepareAccountWrite, resolveAccountPath,
+  isAccountFolderName, listAccountFolders, prepareAccountWrite, registeredAccount, resolveAccountPath,
   resolveAccountRead, resolveLegacyPath, sanitizePath, verifyLegacyPath, verifyPathSafety,
   type WorkspaceRead,
 } from '../../executor/workspace.js';
@@ -131,17 +131,20 @@ function legacySection(entries: ListEntry[]): string {
   return `\n\n${LEGACY_HEADING} (${countLabel(entries)})\n${LEGACY_NOTE}\n\n${formatTree(entries)}`;
 }
 
-/** The account a call names, or undefined. An `email` that is not an address throws. */
-function optionalAccount(params: Record<string, unknown>): string | undefined {
+/**
+ * The account a call names, as the registry spells it, or undefined when it names none.
+ * An `email` that is not a registered account throws, so no operation acts on a folder
+ * that removing an account would leave behind.
+ */
+async function optionalAccount(params: Record<string, unknown>): Promise<string | undefined> {
   const email = params.email;
   if (email === undefined || email === '') return undefined;
   if (typeof email !== 'string') throw new Error('email must be an account address');
-  accountWorkspaceDir(email); // throws when it is not an address
-  return email;
+  return registeredAccount(email);
 }
 
-function requireAccount(params: Record<string, unknown>, operation: string): string {
-  const account = optionalAccount(params);
+async function requireAccount(params: Record<string, unknown>, operation: string): Promise<string> {
+  const account = await optionalAccount(params);
   if (!account) {
     throw new Error(`email is required for ${operation}: workspace files are kept in a folder per account`);
   }
@@ -163,7 +166,7 @@ async function handleList(params: Record<string, unknown>): Promise<HandlerRespo
   if (!wsStatus.valid) {
     return { text: `Workspace invalid: ${wsStatus.warning}`, refs: { valid: false } };
   }
-  const account = optionalAccount(params);
+  const account = await optionalAccount(params);
   const subPath = params.path ? String(params.path) : '';
 
   if (!account) {
@@ -228,7 +231,7 @@ async function handleList(params: Record<string, unknown>): Promise<HandlerRespo
 async function handleRead(params: Record<string, unknown>): Promise<HandlerResponse> {
   const filename = params.filename as string;
   if (!filename) throw new Error('filename is required');
-  const account = optionalAccount(params);
+  const account = await optionalAccount(params);
 
   const { path: filePath, legacy } = await resolveRead(account, filename);
   const stat = await fs.stat(filePath);
@@ -272,7 +275,7 @@ async function handleRead(params: Record<string, unknown>): Promise<HandlerRespo
 async function handleDelete(params: Record<string, unknown>): Promise<HandlerResponse> {
   const filename = params.filename as string;
   if (!filename) throw new Error('filename is required');
-  const account = optionalAccount(params);
+  const account = await optionalAccount(params);
 
   // With an account: a name in its folder, never the folder itself. Without: a root file
   // from before per-account folders, never an account's folder.
@@ -347,7 +350,7 @@ export async function handleWorkspace(params: Record<string, unknown>): Promise<
       const content = params.content as string;
       if (!filename) throw new Error('filename is required');
       if (content === undefined) throw new Error('content is required');
-      const account = requireAccount(params, 'write');
+      const account = await requireAccount(params, 'write');
 
       const filePath = await prepareAccountWrite(account, filename);
       await fs.writeFile(filePath, content, 'utf-8');
@@ -366,7 +369,7 @@ export async function handleWorkspace(params: Record<string, unknown>): Promise<
       const destination = params.destination as string;
       if (!source) throw new Error('source is required');
       if (!destination) throw new Error('destination is required');
-      const account = requireAccount(params, 'move');
+      const account = await requireAccount(params, 'move');
 
       // The source may be a root file from before per-account folders: moving it adopts
       // it into the account's folder.
@@ -383,7 +386,7 @@ export async function handleWorkspace(params: Record<string, unknown>): Promise<
     case 'mkdir': {
       const dirName = (params.path as string) || (params.filename as string);
       if (!dirName) throw new Error('path is required');
-      const account = requireAccount(params, 'mkdir');
+      const account = await requireAccount(params, 'mkdir');
 
       const accountDir = await ensureAccountWorkspace(account);
       const dirPath = resolveAccountPath(account, dirName);
@@ -399,7 +402,7 @@ export async function handleWorkspace(params: Record<string, unknown>): Promise<
     case 'compress': {
       const filename = params.filename as string;
       if (!filename) throw new Error('filename is required');
-      const account = requireAccount(params, 'compress');
+      const account = await requireAccount(params, 'compress');
 
       const { path: srcPath } = await resolveAccountRead(account, filename);
       const outputName = (params.destination as string) || `${filename}.gz`;
@@ -431,7 +434,7 @@ export async function handleWorkspace(params: Record<string, unknown>): Promise<
     case 'decompress': {
       const filename = params.filename as string;
       if (!filename) throw new Error('filename is required');
-      const account = requireAccount(params, 'decompress');
+      const account = await requireAccount(params, 'decompress');
 
       const { path: srcPath } = await resolveAccountRead(account, filename);
 

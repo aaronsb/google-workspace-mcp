@@ -12,6 +12,7 @@ import * as path from 'node:path';
 
 vi.mock('../../../google/client.js');
 import { mockCall, mockDownload } from '../handlers/__mocks__/client.js';
+import { registerAccounts } from '../../support/registry.js';
 
 const { handleScratchpad, getScratchpadManager } = await import('../../../server/scratchpad/handler.js');
 
@@ -22,6 +23,7 @@ const workspace = path.join(root, 'workspace');
 const accountDir = path.join(workspace, 'someone_at_example_dot_com');
 const outside = path.join(root, 'outside');
 const originalWorkspaceDir = process.env.WORKSPACE_DIR;
+let restoreRegistry: () => void = () => {};
 const originalHome = process.env.HOME;
 
 /** Gmail serves a message with a text body and one attachment named `report.pdf`. */
@@ -82,9 +84,11 @@ beforeEach(async () => {
   await fs.mkdir(outside, { recursive: true });
   process.env.HOME = home;
   process.env.WORKSPACE_DIR = workspace;
+  restoreRegistry = await registerAccounts(path.join(root, 'config'), [ACCOUNT]);
 });
 
 afterEach(() => {
+  restoreRegistry();
   mockCall.mockReset();
   mockDownload.mockReset();
 });

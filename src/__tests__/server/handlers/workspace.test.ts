@@ -73,6 +73,34 @@ describe('writes', () => {
   });
 });
 
+describe('the account a call names', () => {
+  it('is the registered spelling, whatever case the call used', async () => {
+    const result = await handleWorkspace({ operation: 'write', email: 'Alice@Example.COM', filename: 'note.md', content: 'hi' });
+
+    expect(result.refs.path).toBe(path.join(aliceDir, 'note.md'));
+    expect((await fs.readdir(root)).sort()).toEqual(['alice_at_example_dot_com', 'bob_at_example_dot_org', 'old-invoice.txt']);
+    await expect(handleWorkspace({ operation: 'read', email: 'BOB@Example.org', filename: 'secret.txt' }))
+      .resolves.toMatchObject({ refs: { content: 'bob only' } });
+  });
+
+  const unregistered = 'carol@example.net';
+  const calls: Record<string, Record<string, unknown>> = {
+    read: { filename: 'old-invoice.txt' },
+    list: {},
+    write: { filename: 'x.md', content: 'hi' },
+    delete: { filename: 'x.md' },
+    mkdir: { path: 'archive' },
+    move: { source: 'old-invoice.txt', destination: 'kept.txt' },
+    compress: { filename: 'old-invoice.txt' },
+    decompress: { filename: 'old-invoice.txt.gz' },
+  };
+  it.each(Object.entries(calls))('must be registered for %s, and nothing is created for one that is not', async (operation, params) => {
+    await expect(handleWorkspace({ operation, email: unregistered, ...params }))
+      .rejects.toThrow(/carol@example\.net is not a registered account.*manage_accounts list/);
+    expect((await fs.readdir(root)).sort()).toEqual(['bob_at_example_dot_org', 'old-invoice.txt']);
+  });
+});
+
 describe('reads', () => {
   it('cannot reach another account\'s file by climbing out', async () => {
     await expect(handleWorkspace({ operation: 'read', email: ALICE, filename: '../bob_at_example_dot_org/secret.txt' }))

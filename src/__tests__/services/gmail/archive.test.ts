@@ -15,6 +15,7 @@ import * as path from 'node:path';
 // Registered here, not in the shared helper: vi.mock hoists per-file.
 vi.mock('../../../google/client.js');
 import { mockCall } from '../../server/handlers/__mocks__/client.js';
+import { registerAccounts } from '../../support/registry.js';
 
 // A real workspace in a temp dir. The archive lands in the account's folder.
 const tmpWorkspace = path.join(os.tmpdir(), `gws-test-gmail-archive-${Date.now()}`);
@@ -44,14 +45,21 @@ function messageFixture(overrides: Record<string, unknown> = {}): Record<string,
 }
 
 describe('gmailPatch archive handler', () => {
+  // Workspace folders exist only for registered accounts (ADR-206).
+  const configHome = `${tmpWorkspace}-config`;
+  let restoreRegistry: () => void = () => {};
+
   beforeEach(async () => {
     mockCall.mockReset();
     await fs.rm(tmpWorkspace, { recursive: true, force: true });
     await fs.mkdir(tmpWorkspace, { recursive: true });
+    restoreRegistry = await registerAccounts(configHome, ['user@test.com']);
   });
 
   afterAll(async () => {
+    restoreRegistry();
     await fs.rm(tmpWorkspace, { recursive: true, force: true });
+    await fs.rm(configHome, { recursive: true, force: true });
   });
 
   it('fetches the full message and writes headers + body to a markdown file', async () => {

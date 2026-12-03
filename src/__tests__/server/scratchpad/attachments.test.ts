@@ -16,6 +16,7 @@ import * as path from 'node:path';
 
 vi.mock('../../../google/client.js');
 import { mockCall, mockDownload } from '../handlers/__mocks__/client.js';
+import { registerAccounts } from '../../support/registry.js';
 
 const { handleScratchpad, getScratchpadManager } = await import('../../../server/scratchpad/handler.js');
 
@@ -25,6 +26,7 @@ const workspace = path.join(root, 'workspace');
 const accountDir = path.join(workspace, 'someone_at_example_dot_com');
 const outside = path.join(root, 'outside');
 const originalWorkspaceDir = process.env.WORKSPACE_DIR;
+let restoreRegistry: () => void = () => {};
 
 /** Drive answers files.get metadata with `meta`, and writes `bytes` on download. */
 function driveServes(meta: { name: string; mimeType: string }, bytes = 'drive bytes'): void {
@@ -48,9 +50,11 @@ beforeEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
   await fs.mkdir(workspace, { recursive: true });
   await fs.mkdir(outside, { recursive: true });
+  restoreRegistry = await registerAccounts(path.join(root, 'config'), [ACCOUNT]);
 });
 
 afterEach(() => {
+  restoreRegistry();
   mockCall.mockReset();
   mockDownload.mockReset();
 });

@@ -17,6 +17,7 @@ import {
   verifyAccountReadable, workspaceRootExposure,
 } from '../../executor/workspace.js';
 import { emailToSlug } from '../../executor/paths.js';
+import { registerAccounts } from '../support/registry.js';
 
 const ALICE = 'alice@example.com';
 const BOB = 'bob@example.org';
@@ -26,6 +27,7 @@ const root = path.join(base, 'workspace');
 const aliceDir = path.join(root, 'alice_at_example_dot_com');
 const bobDir = path.join(root, 'bob_at_example_dot_org');
 const originalWorkspaceDir = process.env.WORKSPACE_DIR;
+let restoreRegistry: () => void = () => {};
 
 async function write(p: string, content = 'x'): Promise<void> {
   await fs.mkdir(path.dirname(p), { recursive: true });
@@ -38,9 +40,11 @@ beforeEach(async () => {
   await fs.rm(base, { recursive: true, force: true });
   await fs.mkdir(base, { recursive: true });
   process.env.WORKSPACE_DIR = root;
+  restoreRegistry = await registerAccounts(path.join(base, 'config'), [ALICE, BOB]);
 });
 
 afterEach(async () => {
+  restoreRegistry();
   await fs.rm(base, { recursive: true, force: true });
 });
 
@@ -66,6 +70,20 @@ describe('the account folder', () => {
     // An absolute name is a name, not a path out: it lands inside the folder.
     expect(resolveAccountPath(ALICE, `${bobDir}/secret.txt`).startsWith(aliceDir + path.sep)).toBe(true);
     expect(() => resolveAccountPath(ALICE, '../bob_at_example_dot_org/secret.txt')).toThrow(/traversal/);
+  });
+});
+
+describe('a folder is created only for a registered account', () => {
+  it('refuses an address no account is registered under, and creates nothing', async () => {
+    await expect(prepareAccountWrite('carol@example.net', 'note.txt'))
+      .rejects.toThrow(/carol@example\.net is not a registered account.*manage_accounts list/);
+    await expect(fs.stat(root)).rejects.toThrow(/ENOENT/);
+  });
+
+  it('refuses a registered address spelled in another case, which removal would not find', async () => {
+    await expect(ensureAccountWorkspace('Alice@Example.com'))
+      .rejects.toThrow(/Alice@Example\.com is registered as alice@example\.com/);
+    await expect(fs.stat(root)).rejects.toThrow(/ENOENT/);
   });
 });
 

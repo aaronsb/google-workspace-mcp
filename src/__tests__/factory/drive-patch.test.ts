@@ -18,6 +18,7 @@ import * as os from 'node:os';
 vi.mock('../../google/client.js');
 import { mockCall, mockDownload } from '../server/handlers/__mocks__/client.js';
 import { requestFor, queryOf } from '../support/request.js';
+import { registerAccounts } from '../support/registry.js';
 
 // A real workspace in a temp dir; files land in the account's folder.
 const tmpWorkspace = path.join(os.tmpdir(), `gws-test-${Date.now()}`);
@@ -36,16 +37,23 @@ vi.mock('../../executor/file-output.js', () => ({
 import { drivePatch } from '../../services/drive/patch.js';
 
 describe('drivePatch custom handlers', () => {
+  // Workspace folders exist only for registered accounts (ADR-206).
+  const configHome = `${tmpWorkspace}-config`;
+  let restoreRegistry: () => void = () => {};
+
   beforeEach(async () => {
     mockCall.mockReset();
     mockDownload.mockReset();
     // Start with a clean workspace — only the root dir exists
     await fs.rm(tmpWorkspace, { recursive: true, force: true });
     await fs.mkdir(tmpWorkspace, { recursive: true });
+    restoreRegistry = await registerAccounts(configHome, ['user@test.com']);
   });
 
   afterAll(async () => {
+    restoreRegistry();
     await fs.rm(tmpWorkspace, { recursive: true, force: true });
+    await fs.rm(configHome, { recursive: true, force: true });
   });
 
   describe('export', () => {

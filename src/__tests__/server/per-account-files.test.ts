@@ -19,6 +19,7 @@ import { gmailPatch } from '../../services/gmail/patch.js';
 import { drivePatch } from '../../services/drive/patch.js';
 import { handleScratchpad, getScratchpadManager } from '../../server/scratchpad/handler.js';
 import { handleWorkspace } from '../../server/handlers/workspace.js';
+import { registerAccounts } from '../support/registry.js';
 
 const ALICE = 'alice@example.com';
 const BOB = 'bob@example.org';
@@ -28,6 +29,7 @@ const root = path.join(base, 'workspace');
 const aliceDir = path.join(root, 'alice_at_example_dot_com');
 const bobDir = path.join(root, 'bob_at_example_dot_org');
 const originalWorkspaceDir = process.env.WORKSPACE_DIR;
+let restoreRegistry: () => void = () => {};
 
 const b64url = (s: string) => Buffer.from(s).toString('base64url');
 
@@ -75,10 +77,12 @@ beforeEach(async () => {
   await fs.rm(base, { recursive: true, force: true });
   await fs.mkdir(root, { recursive: true });
   process.env.WORKSPACE_DIR = root;
+  restoreRegistry = await registerAccounts(path.join(base, 'config'), [ALICE, BOB]);
   mockUpload.mockResolvedValue({ id: 'uploaded-1', name: 'x' } as never);
 });
 
 afterEach(() => {
+  restoreRegistry();
   mockCall.mockReset();
   mockDownload.mockReset();
   mockUpload.mockReset();
@@ -190,6 +194,106 @@ describe('writers land in the acting account\'s folder', () => {
     await handleWorkspace({ operation: 'write', email: BOB, filename: 'n.md', content: 'x' });
     expect(await fs.readdir(bobDir)).toEqual(['n.md']);
     expect(await filesOutsideBob()).toEqual([]);
+  });
+});
+
+// A folder exists only for a registered account, under the spelling the registry holds,
+// so removing the account finds it (ADR-206). Gmail and Drive write only after Google
+// accepted the account's credential, but on a case-insensitive file system `BOB@...`
+// opens Bob's credential file; the scratchpad's workspace target reaches no Google API.
+describe('writers refuse an account that is not registered as named', () => {
+  const MIXED = 'BOB@Example.org';
+  const UNREGISTERED = 'carol@example.net';
+
+  async function nothingCreated(): Promise<void> {
+    expect(await fs.readdir(root)).toEqual([]);
+  }
+
+  it('Gmail getAttachment, for an address spelled unlike the registry', async () => {
+    gmailServesMessage();
+    await expect(gmailPatch.customHandlers!.getAttachment!({ messageId: 'msg-1', filename: 'invoice.pdf' }, MIXED))
+      .rejects.toThrow(/BOB@Example\.org is registered as bob@example\.org/);
+    await nothingCreated();
+  });
+
+  it('Gmail archive, for an unregistered address', async () => {
+    gmailServesMessage();
+    await expect(gmailPatch.customHandlers!.archive!({ messageId: 'msg-1' }, UNREGISTERED))
+      .rejects.toThrow(/not a registered account.*manage_accounts list/);
+    await nothingCreated();
+  });
+
+  it('Drive download, for an address spelled unlike the registry', async () => {
+    driveServes({ name: 'photo.png', mimeType: 'image/png' });
+    await expect(drivePatch.customHandlers!.download!({ fileId: 'f1' }, MIXED)).rejects.toThrow(/registered as bob@example\.org/);
+    await nothingCreated();
+  });
+
+  it('Drive export, for an unregistered address', async () => {
+    driveServes({ name: 'Plan' });
+    await expect(drivePatch.customHandlers!.export!({ fileId: 'f1', mimeType: 'text/plain' }, UNREGISTERED))
+      .rejects.toThrow(/not a registered account/);
+    await nothingCreated();
+  });
+
+  it('scratchpad import of an email\'s attachments, for an unregistered address', async () => {
+    gmailServesMessage();
+    const id = getScratchpadManager().create();
+    const result = await handleScratchpad({ operation: 'import', scratchpadId: id, source: 'email', sourceParams: { email: UNREGISTERED, messageId: 'msg-1' } });
+
+    expect(result.text).toMatch(/not a registered account/);
+    await nothingCreated();
+  });
+
+  it('scratchpad import of a Doc\'s embedded images, for an unregistered address', async () => {
+    mockDownload.mockImplementation(async (_svc, _method, _params, out) => {
+      await fs.writeFile(out, `![pic](data:image/png;base64,${Buffer.from('png').toString('base64')})\n`);
+      return out;
+    });
+    const id = getScratchpadManager().create();
+    const result = await handleScratchpad({ operation: 'import', scratchpadId: id, source: 'doc', sourceParams: { email: UNREGISTERED, documentId: 'd1' } });
+
+    expect(result.text).toMatch(/not a registered account/);
+    await nothingCreated();
+  });
+
+  it('scratchpad attach from Drive, resolving the registered spelling', async () => {
+    driveServes({ name: 'chart.png', mimeType: 'image/png' });
+    const id = getScratchpadManager().create();
+    const refused = await handleScratchpad({ operation: 'attach', scratchpadId: id, source: 'drive', fileId: 'f1', email: UNREGISTERED });
+    expect(refused.text).toMatch(/not a registered account/);
+    await nothingCreated();
+
+    await handleScratchpad({ operation: 'attach', scratchpadId: id, source: 'drive', fileId: 'f1', email: MIXED });
+    expect(await fs.readdir(root)).toEqual(['bob_at_example_dot_org']);
+  });
+
+  it('scratchpad send to the workspace, resolving the registered spelling', async () => {
+    const id = getScratchpadManager().create({ content: 'draft text' });
+    const refused = await handleScratchpad({
+      operation: 'send', scratchpadId: id, target: 'workspace', targetParams: { email: UNREGISTERED, filename: 'draft.md' },
+    });
+    expect(refused.refs.error).toBe(true);
+    expect(refused.text).toMatch(/not a registered account.*manage_accounts list/);
+    await nothingCreated();
+
+    const sent = await handleScratchpad({
+      operation: 'send', scratchpadId: id, target: 'workspace', targetParams: { email: MIXED, filename: 'draft.md' },
+    });
+    expect(sent.refs.path).toBe(path.join(bobDir, 'draft.md'));
+    expect(await fs.readdir(root)).toEqual(['bob_at_example_dot_org']);
+  });
+
+  it('scratchpad attach from the workspace, resolving the registered spelling', async () => {
+    await fs.mkdir(bobDir, { recursive: true });
+    await fs.writeFile(path.join(bobDir, 'bob.pdf'), 'bob');
+    const id = getScratchpadManager().create();
+
+    const refused = await handleScratchpad({ operation: 'attach', scratchpadId: id, source: 'workspace', email: UNREGISTERED, filename: 'bob.pdf' });
+    expect(refused.text).toMatch(/not a registered account/);
+
+    const ok = await handleScratchpad({ operation: 'attach', scratchpadId: id, source: 'workspace', email: MIXED, filename: 'bob.pdf' });
+    expect(getScratchpadManager().getAttachments(id)!.get(ok.refs.refId as string)!.location).toBe(path.join(bobDir, 'bob.pdf'));
   });
 });
 

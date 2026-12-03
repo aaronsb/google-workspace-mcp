@@ -13,7 +13,7 @@ import {
 } from './adapters/index.js';
 import { call } from '../../google/client.js';
 import { evaluatePolicies, type OperationInfo } from '../../factory/safety.js';
-import { resolveAccountRead } from '../../executor/workspace.js';
+import { registeredAccount, resolveAccountRead } from '../../executor/workspace.js';
 import { lookupMimeType } from '../../services/gmail/mime.js';
 import { downloadToWorkspace } from '../../services/drive/workspace-download.js';
 import type { HandlerResponse } from '../handler.js';
@@ -538,17 +538,17 @@ async function handleAttach(params: Record<string, unknown>): Promise<HandlerRes
   let filename: string;
   let location: string;
   let size: number;
-  const account = params.email as string | undefined;
+  const email = params.email as string | undefined;
   try {
     if (source === 'workspace') {
       const given = params.filename as string | undefined;
-      if (!given || !account) return error('filename and email (the account whose workspace folder holds the file) are required for workspace attachments.');
-      ({ path: location } = await resolveAccountRead(account, given));
+      if (!given || !email) return error('filename and email (the account whose workspace folder holds the file) are required for workspace attachments.');
+      ({ path: location } = await resolveAccountRead(await registeredAccount(email), given));
       filename = given;
     } else {
       const fileId = params.fileId as string | undefined;
-      if (!fileId || !account) return error('fileId and email are required for drive attachments.');
-      ({ filename, path: location } = await downloadToWorkspace(fileId, account));
+      if (!fileId || !email) return error('fileId and email are required for drive attachments.');
+      ({ filename, path: location } = await downloadToWorkspace(fileId, await registeredAccount(email)));
     }
     size = (await fs.stat(location)).size;
   } catch (err) {
