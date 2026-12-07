@@ -15,14 +15,15 @@ First, you need **Google OAuth credentials** — the one prerequisite common to 
 
 1. Go to [console.cloud.google.com/apis/credentials](https://console.cloud.google.com/apis/credentials)
 2. Create an **OAuth 2.0 Client ID**, application type **Desktop app**
-3. Enable the APIs you want (Gmail, Calendar, Drive, Sheets, Docs, Tasks, Meet — and **People API** for contacts, which is what Google calls it in the console)
-4. Keep the **Client ID** and **Client Secret** handy — you'll paste them in below
+3. If the app's user type is **External**, add your Google account as a test user on the OAuth consent screen. While its publishing status is **Testing**, the app is limited to the test users you list, and their sign-ins expire after 7 days.
+4. Enable the APIs you want (Gmail, Calendar, Drive, Sheets, Docs, Tasks, Meet — and **People API** for contacts, which is what Google calls it in the console)
+5. Keep the **Client ID** and **Client Secret** handy — you'll paste them in below
 
 The OAuth client is yours, so Google's terms for AI tools apply to you as its developer; see [Google's terms for AI tools](#googles-terms-for-ai-tools) before you start.
 
 Then pick the path that matches how you work. All three run the same server.
 
-Node 22.12 or newer. (Node 18 and 20 are both end-of-life.)
+The Claude Code and npm paths need Node 22.12 or newer. (Node 18 and 20 are both end-of-life.)
 
 ---
 
@@ -57,6 +58,8 @@ claude mcp add google-workspace \
 
 That's it — no file to edit. Verify with `/mcp`.
 
+This adds the server to the current project only. To use it in every project, put `--scope user` right after `claude mcp add`; anything after `--` goes to `npx`.
+
 ---
 
 ### Other MCP clients
@@ -78,7 +81,7 @@ Add an entry to the client's MCP config file (for Claude Desktop by hand, that's
 }
 ```
 
-Or install it globally and point at the binary directly:
+Or install it globally, and in the config above use `"command": "google-workspace-mcp"` with no `args`:
 
 ```bash
 npm install -g @aaronsb/google-workspace-mcp
