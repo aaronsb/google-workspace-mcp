@@ -466,6 +466,7 @@
             "https://www.googleapis.com/auth/calendar.events.public.readonly",
             "https://www.googleapis.com/auth/calendar.events.readonly",
             "https://www.googleapis.com/auth/calendar.readonly",
+            "https://www.googleapis.com/auth/calendar.settings",
             "https://www.googleapis.com/auth/calendar.settings.readonly"
           ]
         },
@@ -1026,6 +1027,7 @@
           "scopes": [
             "https://www.googleapis.com/auth/calendar",
             "https://www.googleapis.com/auth/calendar.readonly",
+            "https://www.googleapis.com/auth/calendar.settings",
             "https://www.googleapis.com/auth/calendar.settings.readonly"
           ]
         },
@@ -1046,6 +1048,7 @@
           "scopes": [
             "https://www.googleapis.com/auth/calendar",
             "https://www.googleapis.com/auth/calendar.readonly",
+            "https://www.googleapis.com/auth/calendar.settings",
             "https://www.googleapis.com/auth/calendar.settings.readonly"
           ]
         },
@@ -1066,6 +1069,7 @@
           "scopes": [
             "https://www.googleapis.com/auth/calendar",
             "https://www.googleapis.com/auth/calendar.readonly",
+            "https://www.googleapis.com/auth/calendar.settings",
             "https://www.googleapis.com/auth/calendar.settings.readonly"
           ]
         }
@@ -1081,6 +1085,17 @@
           "TYPE_UNSPECIFIED",
           "PAGE_NUMBER",
           "PAGE_COUNT"
+        ],
+        "BatchUpdateDocumentResponse.commentUpdateState": [
+          "COMMENT_UPDATE_STATE_UNSPECIFIED",
+          "NO_UPDATES_REQUESTED",
+          "ALL_SAVED",
+          "ALL_FAILED_UNKNOWN_REASON"
+        ],
+        "CommentThread.status": [
+          "STATUS_UNSPECIFIED",
+          "OPEN",
+          "RESOLVED"
         ],
         "CreateFooterRequest.type": [
           "HEADER_FOOTER_TYPE_UNSPECIFIED",
@@ -1125,6 +1140,12 @@
         "Dimension.unit": [
           "UNIT_UNSPECIFIED",
           "PT"
+        ],
+        "Document.commentsViewMode": [
+          "COMMENTS_VIEW_MODE_UNSPECIFIED",
+          "COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS",
+          "COMMENTS_VIEW_MODE_OMITTED",
+          "COMMENTS_VIEW_MODE_INCLUDED"
         ],
         "Document.suggestionsViewMode": [
           "DEFAULT_FOR_CURRENT_ACCESS",
@@ -1236,6 +1257,18 @@
           "IN_FRONT_OF_TEXT",
           "BEHIND_TEXT"
         ],
+        "Post.commentAction": [
+          "COMMENT_ACTION_TYPE_UNSPECIFIED",
+          "NO_COMMENT_ACTION_CHANGE",
+          "RESOLVE",
+          "REOPEN"
+        ],
+        "Post.suggestionAction": [
+          "SUGGESTION_ACTION_TYPE_UNSPECIFIED",
+          "NO_SUGGESTION_ACTION_CHANGE",
+          "ACCEPT",
+          "REJECT"
+        ],
         "ReplaceImageRequest.imageReplaceMethod": [
           "IMAGE_REPLACE_METHOD_UNSPECIFIED",
           "CENTER_CROP"
@@ -1254,6 +1287,12 @@
           "SECTION_TYPE_UNSPECIFIED",
           "CONTINUOUS",
           "NEXT_PAGE"
+        ],
+        "SuggestionThread.status": [
+          "STATUS_UNSPECIFIED",
+          "OPEN",
+          "ACCEPTED",
+          "REJECTED"
         ],
         "TabStop.alignment": [
           "TAB_STOP_ALIGNMENT_UNSPECIFIED",
@@ -1284,6 +1323,11 @@
           "NONE",
           "SUPERSCRIPT",
           "SUBSCRIPT"
+        ],
+        "WriteControl.writeMode": [
+          "WRITE_MODE_UNSPECIFIED",
+          "EDIT",
+          "SUGGEST"
         ]
       },
       "globalParameters": {
@@ -1350,6 +1394,15 @@
         "documents.get": {
           "httpMethod": "GET",
           "parameters": {
+            "commentsViewMode": {
+              "enum": [
+                "COMMENTS_VIEW_MODE_UNSPECIFIED",
+                "COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS",
+                "COMMENTS_VIEW_MODE_OMITTED",
+                "COMMENTS_VIEW_MODE_INCLUDED"
+              ],
+              "location": "query"
+            },
             "documentId": {
               "location": "path",
               "required": true
@@ -2096,6 +2149,9 @@
         "files.copy": {
           "httpMethod": "POST",
           "parameters": {
+            "copyComments": {
+              "location": "query"
+            },
             "enforceSingleParent": {
               "location": "query"
             },
@@ -3154,6 +3210,8 @@
             "https://mail.google.com/",
             "https://www.googleapis.com/auth/gmail.addons.current.action.compose",
             "https://www.googleapis.com/auth/gmail.compose",
+            "https://www.googleapis.com/auth/gmail.drafts",
+            "https://www.googleapis.com/auth/gmail.drafts.create",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
         },
@@ -3172,8 +3230,8 @@
           "path": "gmail/v1/users/{userId}/drafts/{id}",
           "scopes": [
             "https://mail.google.com/",
-            "https://www.googleapis.com/auth/gmail.addons.current.action.compose",
             "https://www.googleapis.com/auth/gmail.compose",
+            "https://www.googleapis.com/auth/gmail.drafts",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
         },
@@ -3202,6 +3260,8 @@
           "scopes": [
             "https://mail.google.com/",
             "https://www.googleapis.com/auth/gmail.compose",
+            "https://www.googleapis.com/auth/gmail.drafts",
+            "https://www.googleapis.com/auth/gmail.drafts.readonly",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly"
           ]
@@ -3230,6 +3290,8 @@
           "scopes": [
             "https://mail.google.com/",
             "https://www.googleapis.com/auth/gmail.compose",
+            "https://www.googleapis.com/auth/gmail.drafts",
+            "https://www.googleapis.com/auth/gmail.drafts.readonly",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly"
           ]
@@ -3253,7 +3315,6 @@
           "path": "gmail/v1/users/{userId}/drafts/send",
           "scopes": [
             "https://mail.google.com/",
-            "https://www.googleapis.com/auth/gmail.addons.current.action.compose",
             "https://www.googleapis.com/auth/gmail.compose",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
@@ -3281,8 +3342,8 @@
           "path": "gmail/v1/users/{userId}/drafts/{id}",
           "scopes": [
             "https://mail.google.com/",
-            "https://www.googleapis.com/auth/gmail.addons.current.action.compose",
             "https://www.googleapis.com/auth/gmail.compose",
+            "https://www.googleapis.com/auth/gmail.drafts",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
         },
@@ -3336,6 +3397,8 @@
           "path": "gmail/v1/users/{userId}/history",
           "scopes": [
             "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.readonly",
             "https://www.googleapis.com/auth/gmail.metadata",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly"
@@ -3353,6 +3416,7 @@
           "scopes": [
             "https://mail.google.com/",
             "https://www.googleapis.com/auth/gmail.labels",
+            "https://www.googleapis.com/auth/gmail.labels.create",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
         },
@@ -3391,6 +3455,7 @@
           "scopes": [
             "https://mail.google.com/",
             "https://www.googleapis.com/auth/gmail.labels",
+            "https://www.googleapis.com/auth/gmail.labels.readonly",
             "https://www.googleapis.com/auth/gmail.metadata",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly"
@@ -3408,6 +3473,7 @@
           "scopes": [
             "https://mail.google.com/",
             "https://www.googleapis.com/auth/gmail.labels",
+            "https://www.googleapis.com/auth/gmail.labels.readonly",
             "https://www.googleapis.com/auth/gmail.metadata",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly"
@@ -3472,6 +3538,8 @@
             "https://mail.google.com/",
             "https://www.googleapis.com/auth/gmail.addons.current.message.action",
             "https://www.googleapis.com/auth/gmail.addons.current.message.readonly",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.readonly",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly"
           ]
@@ -3486,7 +3554,9 @@
           },
           "path": "gmail/v1/users/{userId}/messages/batchDelete",
           "scopes": [
-            "https://mail.google.com/"
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.delete"
           ]
         },
         "users.messages.batchModify": {
@@ -3500,6 +3570,9 @@
           "path": "gmail/v1/users/{userId}/messages/batchModify",
           "scopes": [
             "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.delete",
+            "https://www.googleapis.com/auth/gmail.messages.modify",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
         },
@@ -3517,7 +3590,9 @@
           },
           "path": "gmail/v1/users/{userId}/messages/{id}",
           "scopes": [
-            "https://mail.google.com/"
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.delete"
           ]
         },
         "users.messages.get": {
@@ -3551,6 +3626,8 @@
             "https://www.googleapis.com/auth/gmail.addons.current.message.action",
             "https://www.googleapis.com/auth/gmail.addons.current.message.metadata",
             "https://www.googleapis.com/auth/gmail.addons.current.message.readonly",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.readonly",
             "https://www.googleapis.com/auth/gmail.metadata",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly"
@@ -3655,6 +3732,8 @@
           "path": "gmail/v1/users/{userId}/messages",
           "scopes": [
             "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.readonly",
             "https://www.googleapis.com/auth/gmail.metadata",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly"
@@ -3675,6 +3754,9 @@
           "path": "gmail/v1/users/{userId}/messages/{id}/modify",
           "scopes": [
             "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.delete",
+            "https://www.googleapis.com/auth/gmail.messages.modify",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
         },
@@ -3700,7 +3782,8 @@
             "https://www.googleapis.com/auth/gmail.addons.current.action.compose",
             "https://www.googleapis.com/auth/gmail.compose",
             "https://www.googleapis.com/auth/gmail.modify",
-            "https://www.googleapis.com/auth/gmail.send"
+            "https://www.googleapis.com/auth/gmail.send",
+            "https://www.googleapis.com/auth/gmail.send.self"
           ]
         },
         "users.messages.trash": {
@@ -3718,6 +3801,8 @@
           "path": "gmail/v1/users/{userId}/messages/{id}/trash",
           "scopes": [
             "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.delete",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
         },
@@ -3736,6 +3821,8 @@
           "path": "gmail/v1/users/{userId}/messages/{id}/untrash",
           "scopes": [
             "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.delete",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
         },
@@ -4028,7 +4115,8 @@
           },
           "path": "gmail/v1/users/{userId}/settings/filters",
           "scopes": [
-            "https://www.googleapis.com/auth/gmail.settings.basic"
+            "https://www.googleapis.com/auth/gmail.settings.basic",
+            "https://www.googleapis.com/auth/gmail.settings.filters"
           ]
         },
         "users.settings.filters.delete": {
@@ -4045,7 +4133,8 @@
           },
           "path": "gmail/v1/users/{userId}/settings/filters/{id}",
           "scopes": [
-            "https://www.googleapis.com/auth/gmail.settings.basic"
+            "https://www.googleapis.com/auth/gmail.settings.basic",
+            "https://www.googleapis.com/auth/gmail.settings.filters"
           ]
         },
         "users.settings.filters.get": {
@@ -4065,7 +4154,9 @@
             "https://mail.google.com/",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly",
-            "https://www.googleapis.com/auth/gmail.settings.basic"
+            "https://www.googleapis.com/auth/gmail.settings.basic",
+            "https://www.googleapis.com/auth/gmail.settings.filters",
+            "https://www.googleapis.com/auth/gmail.settings.filters.readonly"
           ]
         },
         "users.settings.filters.list": {
@@ -4081,7 +4172,9 @@
             "https://mail.google.com/",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly",
-            "https://www.googleapis.com/auth/gmail.settings.basic"
+            "https://www.googleapis.com/auth/gmail.settings.basic",
+            "https://www.googleapis.com/auth/gmail.settings.filters",
+            "https://www.googleapis.com/auth/gmail.settings.filters.readonly"
           ]
         },
         "users.settings.forwardingAddresses.create": {
@@ -4552,7 +4645,9 @@
           },
           "path": "gmail/v1/users/{userId}/threads/{id}",
           "scopes": [
-            "https://mail.google.com/"
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.delete"
           ]
         },
         "users.threads.get": {
@@ -4585,6 +4680,8 @@
             "https://www.googleapis.com/auth/gmail.addons.current.message.action",
             "https://www.googleapis.com/auth/gmail.addons.current.message.metadata",
             "https://www.googleapis.com/auth/gmail.addons.current.message.readonly",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.readonly",
             "https://www.googleapis.com/auth/gmail.metadata",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly"
@@ -4617,6 +4714,8 @@
           "path": "gmail/v1/users/{userId}/threads",
           "scopes": [
             "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.readonly",
             "https://www.googleapis.com/auth/gmail.metadata",
             "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.readonly"
@@ -4637,6 +4736,9 @@
           "path": "gmail/v1/users/{userId}/threads/{id}/modify",
           "scopes": [
             "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.delete",
+            "https://www.googleapis.com/auth/gmail.messages.modify",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
         },
@@ -4655,6 +4757,8 @@
           "path": "gmail/v1/users/{userId}/threads/{id}/trash",
           "scopes": [
             "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.delete",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
         },
@@ -4673,6 +4777,8 @@
           "path": "gmail/v1/users/{userId}/threads/{id}/untrash",
           "scopes": [
             "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.messages",
+            "https://www.googleapis.com/auth/gmail.messages.delete",
             "https://www.googleapis.com/auth/gmail.modify"
           ]
         },
@@ -4700,6 +4806,10 @@
     "meet": {
       "discoveryUrl": "https://meet.googleapis.com/$discovery/rest?version=v2",
       "enums": {
+        "Member.role": [
+          "ROLE_UNSPECIFIED",
+          "COHOST"
+        ],
         "ModerationRestrictions.chatRestriction": [
           "RESTRICTION_TYPE_UNSPECIFIED",
           "HOSTS_ONLY",
@@ -5088,6 +5198,95 @@
             "https://www.googleapis.com/auth/meetings.space.created",
             "https://www.googleapis.com/auth/meetings.space.readonly",
             "https://www.googleapis.com/auth/meetings.space.settings"
+          ]
+        },
+        "spaces.members.batchUpdate": {
+          "httpMethod": "POST",
+          "parameters": {
+            "parent": {
+              "location": "path",
+              "required": true
+            }
+          },
+          "path": "v2/{+parent}/members:batchUpdate",
+          "scopes": [
+            "https://www.googleapis.com/auth/meetings.space.created"
+          ]
+        },
+        "spaces.members.create": {
+          "httpMethod": "POST",
+          "parameters": {
+            "parent": {
+              "location": "path",
+              "required": true
+            }
+          },
+          "path": "v2/{+parent}/members",
+          "scopes": [
+            "https://www.googleapis.com/auth/meetings.space.created"
+          ]
+        },
+        "spaces.members.delete": {
+          "httpMethod": "DELETE",
+          "parameters": {
+            "name": {
+              "location": "path",
+              "required": true
+            }
+          },
+          "path": "v2/{+name}",
+          "scopes": [
+            "https://www.googleapis.com/auth/meetings.space.created"
+          ]
+        },
+        "spaces.members.get": {
+          "httpMethod": "GET",
+          "parameters": {
+            "name": {
+              "location": "path",
+              "required": true
+            }
+          },
+          "path": "v2/{+name}",
+          "scopes": [
+            "https://www.googleapis.com/auth/meetings.space.created",
+            "https://www.googleapis.com/auth/meetings.space.readonly"
+          ]
+        },
+        "spaces.members.list": {
+          "httpMethod": "GET",
+          "parameters": {
+            "pageSize": {
+              "location": "query"
+            },
+            "pageToken": {
+              "location": "query"
+            },
+            "parent": {
+              "location": "path",
+              "required": true
+            }
+          },
+          "path": "v2/{+parent}/members",
+          "scopes": [
+            "https://www.googleapis.com/auth/meetings.space.created",
+            "https://www.googleapis.com/auth/meetings.space.readonly"
+          ]
+        },
+        "spaces.members.patch": {
+          "httpMethod": "PATCH",
+          "parameters": {
+            "name": {
+              "location": "path",
+              "required": true
+            },
+            "updateMask": {
+              "location": "query"
+            }
+          },
+          "path": "v2/{+name}",
+          "scopes": [
+            "https://www.googleapis.com/auth/meetings.space.created"
           ]
         },
         "spaces.patch": {
@@ -5851,6 +6050,18 @@
           "UNFORMATTED_VALUE",
           "FORMULA"
         ],
+        "BatchUpdateSpreadsheetRequest.commentsViewMode": [
+          "COMMENTS_VIEW_MODE_UNSPECIFIED",
+          "COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS",
+          "COMMENTS_VIEW_MODE_OMITTED",
+          "COMMENTS_VIEW_MODE_INCLUDED"
+        ],
+        "BatchUpdateSpreadsheetResponse.commentUpdateState": [
+          "COMMENT_UPDATE_STATE_UNSPECIFIED",
+          "NO_UPDATES_REQUESTED",
+          "ALL_SAVED",
+          "ALL_FAILED_UNKNOWN_REASON"
+        ],
         "BatchUpdateValuesByDataFilterRequest.responseDateTimeRenderOption": [
           "SERIAL_NUMBER",
           "FORMATTED_STRING"
@@ -6014,6 +6225,11 @@
           "ACCENT6",
           "LINK"
         ],
+        "CommentThread.status": [
+          "STATUS_UNSPECIFIED",
+          "OPEN",
+          "RESOLVED"
+        ],
         "ConditionValue.relativeDate": [
           "RELATIVE_DATE_UNSPECIFIED",
           "PAST_YEAR",
@@ -6175,6 +6391,12 @@
           "N_A",
           "LOADING"
         ],
+        "GetSpreadsheetByDataFilterRequest.commentsViewMode": [
+          "COMMENTS_VIEW_MODE_UNSPECIFIED",
+          "COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS",
+          "COMMENTS_VIEW_MODE_OMITTED",
+          "COMMENTS_VIEW_MODE_INCLUDED"
+        ],
         "HistogramChartSpec.legendPosition": [
           "HISTOGRAM_CHART_LEGEND_POSITION_UNSPECIFIED",
           "BOTTOM_LEGEND",
@@ -6298,6 +6520,12 @@
           "TRIANGLE",
           "X_MARK"
         ],
+        "Post.commentAction": [
+          "COMMENT_ACTION_TYPE_UNSPECIFIED",
+          "NO_COMMENT_ACTION_CHANGE",
+          "RESOLVE",
+          "REOPEN"
+        ],
         "RefreshCancellationStatus.errorCode": [
           "REFRESH_CANCELLATION_ERROR_CODE_UNSPECIFIED",
           "EXECUTION_NOT_FOUND",
@@ -6346,6 +6574,12 @@
           "DIMENSION_UNSPECIFIED",
           "ROWS",
           "COLUMNS"
+        ],
+        "Spreadsheet.commentsViewMode": [
+          "COMMENTS_VIEW_MODE_UNSPECIFIED",
+          "COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS",
+          "COMMENTS_VIEW_MODE_OMITTED",
+          "COMMENTS_VIEW_MODE_INCLUDED"
         ],
         "SpreadsheetProperties.autoRecalc": [
           "RECALCULATION_INTERVAL_UNSPECIFIED",
@@ -6506,6 +6740,15 @@
         "spreadsheets.get": {
           "httpMethod": "GET",
           "parameters": {
+            "commentsViewMode": {
+              "enum": [
+                "COMMENTS_VIEW_MODE_UNSPECIFIED",
+                "COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS",
+                "COMMENTS_VIEW_MODE_OMITTED",
+                "COMMENTS_VIEW_MODE_INCLUDED"
+              ],
+              "location": "query"
+            },
             "excludeTablesInBandedRanges": {
               "location": "query"
             },
