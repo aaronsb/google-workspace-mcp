@@ -272,10 +272,12 @@ Some accounts should never be written to. Ask for less at consent time and the *
 
 ```
 manage_accounts { "operation": "scopes", "email": "you@gmail.com",
-                  "services": "gmail,drive,contacts", "access": "read" }
+                  "services": "gmail,drive,contacts", "access": "read", "replace": true }
 ```
 
-Google is asked for the read-only variant of each scope, so ticking every box on the consent screen still yields a read-only token. `manage_accounts status` reports what each account actually holds.
+Google is asked for the read-only variant of each scope, so ticking every box on the consent screen still yields a read-only token. `manage_accounts status` reports what each account actually holds, service by service.
+
+`scopes` changes only the services you name: the account keeps every other service it holds, at the level it has, so asking for one more service never drops the rest. `replace: true` sets the account to exactly the services listed, as above. Each machine you run the server on holds its own grant for an account, so a laptop can stay read-only while a desktop has full access, and changing one leaves the other as it was ([ADR-207](docs/architecture/auth/ADR-207-each-install-holds-its-own-grant-for-an-account-and-a-grant-change-keeps-what-it-holds.md)).
 
 A write from a read-only account is refused before the request leaves, with the account, the operation, and the way back:
 

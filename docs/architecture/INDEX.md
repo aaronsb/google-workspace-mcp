@@ -38,6 +38,7 @@ _OAuth, credential management, multi-account_
 | [ADR-204](./auth/ADR-204-googles-terms-for-ai-tools-november-2026.md) | Google's November 2026 terms for AI tools that access Workspace | accepted |
 | [ADR-205](./auth/ADR-205-removing-an-account-disconnects-it.md) | Removing an account disconnects it | accepted |
 | [ADR-206](./auth/ADR-206-each-account-s-workspace-files-live-in-its-own-folder.md) | Each account's workspace files live in its own folder | accepted |
+| [ADR-207](./auth/ADR-207-each-install-holds-its-own-grant-for-an-account-and-a-grant-change-keeps-what-it-holds.md) | Each install holds its own grant for an account, and a grant change keeps what it holds | accepted |
 
 ## API Surface
 _MCP tools, schemas, progressive disclosure_
