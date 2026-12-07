@@ -24,12 +24,13 @@ const handCodedSchemas: ToolSchema[] = [
         operation: {
           type: 'string',
           enum: ['list', 'authenticate', 'remove', 'status', 'refresh', 'scopes', 'capabilities'],
-          description: 'list: show all accounts | authenticate: add new account (opens browser) | remove: revoke access at Google and delete everything this server holds for the account | status: check token validity and scopes | refresh: renew credentials | scopes: re-auth with different services | capabilities: show available services, safety policies, and workspace status',
+          description: 'list: show all accounts | authenticate: add new account (opens browser) | remove: revoke access at Google and delete everything this server holds for the account | status: check token validity and scopes | refresh: renew credentials | scopes: add services to the grant this install holds for the account (opens browser); services it already holds are kept unless replace is true | capabilities: show available services, safety policies, and workspace status',
         },
         email: { type: 'string', description: 'Required for remove, status, refresh, scopes. For authenticate, optional: the account being reconnected, so it is asked for the access level it had' },
         category: { type: 'string', enum: ['personal', 'work', 'other'], description: 'For authenticate (default: personal)' },
         description: { type: 'string', description: 'For authenticate — optional label' },
         services: { type: 'string', description: 'For scopes (required) and authenticate (optional, default: all services) — comma-separated service names (e.g. gmail,drive,calendar,sheets)' },
+        replace: { type: 'boolean', description: "For scopes: set this install's grant to exactly the services listed, dropping the others it holds. Default false: listed services are added and the rest are kept at their level." },
         access: {
           type: 'string',
           enum: ['read', 'readwrite'],

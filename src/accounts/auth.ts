@@ -4,6 +4,7 @@ import {
 import { credentialPath } from '../executor/paths.js';
 import { runOAuthFlow, scopesForServices, ALL_SERVICES } from './oauth.js';
 import type { AccessLevel } from './oauth.js';
+import { levelsFromScopes, storedLevelFor, type GrantPlan, type ServiceLevels } from './grant.js';
 import { getAccessToken, invalidateToken } from './token-service.js';
 
 export interface AuthResult {
@@ -34,6 +35,12 @@ export interface AccountStatus {
   access: AccessLevel;
   /** Services that can still write despite `access: 'read'`. Empty for full access. */
   stillAllowWrites: string[];
+  /**
+   * The level each service is held at, read from the granted scopes (ADR-207). An install
+   * can hold some services read-only and others with full access. Absent without a
+   * credential, and empty for a credential that records no scopes.
+   */
+  levels?: Record<string, AccessLevel>;
   /**
    * Present when Google refused the account's token and the server kept only a record of
    * what it had (ADR-205). Describes the past: nothing here grants access now.
@@ -76,21 +83,35 @@ export async function authenticateAccount(
 }
 
 /**
- * Re-authenticate with a specific set of services.
- * Used by the `scopes` operation as an escape hatch.
+ * Change the grant this install holds for an account (ADR-207): run the consent flow for
+ * the whole set a plan describes, and store what Google granted.
  *
- * `access` has no default: the caller works it out from what it was asked for and what
- * the account had (storedAccess), and a default here would quietly undo that.
+ * Nothing is revoked. Another install may hold its own token for the same account, and a
+ * revoke would end that token too. The plan already carries every service this install
+ * should keep, so the new token replaces the old one without losing anything the caller
+ * did not name.
  */
-export async function reauthWithServices(
+export async function changeGrant(
   clientId: string,
   clientSecret: string,
-  services: string,
-  access: AccessLevel,
+  email: string,
+  plan: GrantPlan,
 ): Promise<AuthResult> {
-  const { scopes, stillAllowWrites } = scopesForServices(services, access);
-  const result = await runOAuth(clientId, clientSecret, scopes, access, stillAllowWrites);
+  const { access, stillAllowWrites } = storedLevelFor(plan);
+  const result = await runOAuth(clientId, clientSecret, plan.scopes, access, stillAllowWrites, email);
   return { ...result, access, stillAllowWrites };
+}
+
+/**
+ * The level each service is held at by this install's token for an account, read from the
+ * scopes Google granted. Empty when the install holds no token for it. Undefined when the
+ * credential records no scopes (written before ADR-201 added them), so what it holds is
+ * unknown and a change cannot promise to keep it.
+ */
+export async function heldLevels(email: string): Promise<ServiceLevels | undefined> {
+  if (!await hasCredential(email)) return new Map();
+  const scopes = (await readCredential(email)).scopes ?? [];
+  return scopes.length > 0 ? levelsFromScopes(scopes) : undefined;
 }
 
 /**
@@ -167,6 +188,7 @@ export async function checkAccountStatus(email: string): Promise<AccountStatus> 
     // Absent means read/write — see AuthorizedUserCredential.access.
     access: cred.access ?? 'readwrite',
     stillAllowWrites: cred.stillAllowWrites ?? [],
+    levels: Object.fromEntries(levelsFromScopes(scopes)),
   };
 }
 
@@ -178,9 +200,32 @@ async function runOAuth(
   scopes: string[],
   access: AccessLevel = 'readwrite',
   stillAllowWrites: string[] = [],
+  /** The account the request was planned for; absent when adding an account. */
+  plannedFor?: string,
 ): Promise<AuthResult> {
   try {
     const result = await runOAuthFlow(clientId, clientSecret, scopes);
+
+    // Which account is authorized is decided in the browser. When the person signs in as
+    // an account this install already holds, other than the one the request was built
+    // for, the request never accounted for what that account holds, and saving the new
+    // token could drop services from it. The new token is discarded, not revoked: a
+    // revoke would end the stored token, and every other install's, along with it.
+    if (result.email.toLowerCase() !== plannedFor?.toLowerCase()) {
+      const lost = await servicesLost(result.email, result.scopes);
+      if (lost.length > 0) {
+        return {
+          status: 'error',
+          account: result.email,
+          errorType: 'SignedInAsHeldAccount',
+          error:
+            `The browser signed in as ${result.email}, which this server already holds` +
+            (plannedFor ? `, not ${plannedFor}` : '') +
+            `. Saving the new grant would drop or lower ${lost.join(', ')} for ${result.email}, so nothing was changed. ` +
+            `To change ${result.email}, call manage_accounts {"operation":"scopes","email":"${result.email}","services":"<services>"}.`,
+        };
+      }
+    }
 
     // `result.scopes` is what Google GRANTED, which is not always what was asked for:
     // the consent screen lets the user untick individual permissions before approving.
@@ -229,4 +274,24 @@ async function runOAuth(
       errorType: (err as Error).name,
     };
   }
+}
+
+/**
+ * Services the stored credential for `email` holds that `granted` would drop or lower from
+ * full access to read-only. Empty when the install holds no credential for it, or when
+ * the credential records no scopes to compare with.
+ */
+async function servicesLost(email: string, granted: string[]): Promise<string[]> {
+  if (!await hasCredential(email)) return [];
+  let stored: string[];
+  try {
+    stored = (await readCredential(email)).scopes ?? [];
+  } catch {
+    return [];
+  }
+  const before = levelsFromScopes(stored);
+  const after = levelsFromScopes(granted);
+  return [...before]
+    .filter(([service, level]) => !after.has(service) || (level === 'readwrite' && after.get(service) === 'read'))
+    .map(([service]) => service);
 }

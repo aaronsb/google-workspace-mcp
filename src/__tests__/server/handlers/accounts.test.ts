@@ -7,6 +7,10 @@ vi.mock('../../../accounts/registry.js');
 vi.mock('../../../accounts/auth.js');
 vi.mock('../../../accounts/token-service.js');
 vi.mock('../../../server/account-disconnect.js');
+// The planner's own behaviour is tested against the real scope maps in grant.test.ts.
+// Here it is a stand-in, so these tests see what the handler passes in and what it says
+// about the plan it gets back.
+vi.mock('../../../accounts/grant.js');
 // Mocked so the confirmation gate can be exercised in BOTH directions. Every real
 // service has a read-only scope today, so nothing produces stillAllowWrites on its own —
 // the gate exists for the service that does not, and that is what is simulated here.
@@ -18,14 +22,26 @@ vi.mock('../../../accounts/oauth.js', () => ({
 
 import { listAccounts, authenticateAndAddAccount } from '../../../accounts/registry.js';
 import { disconnectAccount } from '../../../server/account-disconnect.js';
-import { checkAccountStatus, reauthWithServices } from '../../../accounts/auth.js';
+import { changeGrant, checkAccountStatus, heldLevels } from '../../../accounts/auth.js';
+import { planGrant, type GrantPlan } from '../../../accounts/grant.js';
 import { getAccessToken, invalidateToken } from '../../../accounts/token-service.js';
 import { scopesForServices } from '../../../accounts/oauth.js';
 
 const mockListAccounts = listAccounts as MockedFunction<typeof listAccounts>;
 const mockDisconnect = disconnectAccount as MockedFunction<typeof disconnectAccount>;
 const mockCheckStatus = checkAccountStatus as MockedFunction<typeof checkAccountStatus>;
-const mockReauth = reauthWithServices as MockedFunction<typeof reauthWithServices>;
+const mockChangeGrant = changeGrant as MockedFunction<typeof changeGrant>;
+const mockHeld = heldLevels as MockedFunction<typeof heldLevels>;
+const mockPlan = planGrant as MockedFunction<typeof planGrant>;
+
+/** A plan the stand-in planner returns. */
+function plan(over: Partial<Omit<GrantPlan, 'levels'>> & { levels: Record<string, 'read' | 'readwrite'> }): GrantPlan {
+  return {
+    scopes: [], stillAllowWrites: [], added: [], kept: [], removed: [], levelChanged: [],
+    ...over,
+    levels: new Map(Object.entries(over.levels)),
+  };
+}
 const mockGetAccessToken = getAccessToken as MockedFunction<typeof getAccessToken>;
 const mockInvalidateToken = invalidateToken as MockedFunction<typeof invalidateToken>;
 const mockScopes = scopesForServices as MockedFunction<typeof scopesForServices>;
@@ -41,6 +57,8 @@ describe('handleAccounts', () => {
     vi.resetAllMocks();
     // Default: everything can be read-only, so the gate stays out of the way.
     mockScopes.mockReturnValue({ scopes: [], stillAllowWrites: [] });
+    // Default: the install holds no token for the account.
+    mockHeld.mockResolvedValue(new Map());
   });
 
   describe('list', () => {
@@ -210,6 +228,36 @@ describe('handleAccounts', () => {
       expect(result.text).toContain('can still be changed');
     });
 
+    it('describes an install that holds some services read-only and others with full access', async () => {
+      // ADR-207: raising docs to full access on a read-only install leaves the rest
+      // read-only. The level is read per service from the granted scopes.
+      mockCheckStatus.mockResolvedValue({
+        email: 'a@test.com', tokenValid: true,
+        scopes: ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/documents'],
+        scopeCount: 2, hasCredential: true, hasRefreshToken: true,
+        access: 'read' as const, stillAllowWrites: ['docs'],
+        levels: { gmail: 'read', docs: 'readwrite' },
+      });
+
+      const result = await handleAccounts({ operation: 'status', email: 'a@test.com' });
+
+      expect(result.text).toContain('Read-only, except: **docs**');
+      expect(result.text).toContain('**Services:** gmail (read-only), docs (full access)');
+      expect(result.refs.levels).toEqual({ gmail: 'read', docs: 'readwrite' });
+    });
+
+    it('says full access from the granted scopes even when the stored level says read', async () => {
+      mockCheckStatus.mockResolvedValue({
+        email: 'a@test.com', tokenValid: true,
+        scopes: ['https://www.googleapis.com/auth/drive'], scopeCount: 1, hasCredential: true, hasRefreshToken: true,
+        access: 'read' as const, stillAllowWrites: [], levels: { drive: 'readwrite' },
+      });
+
+      const result = await handleAccounts({ operation: 'status', email: 'a@test.com' });
+
+      expect(result.text).toContain('[x] Full access');
+    });
+
     it('says plainly read-only when nothing was confirmed', async () => {
       mockCheckStatus.mockResolvedValue({
         email: 'a@test.com', tokenValid: true, scopes: [], scopeCount: 0,
@@ -296,6 +344,29 @@ describe('handleAccounts', () => {
       expect(mockAuthAdd).toHaveBeenCalledWith('test-id', 'test-secret', 'personal', undefined, 'readwrite');
     });
 
+    it('changes the grant of an account this install holds the way scopes does, keeping what it holds', async () => {
+      // Reconnecting a held account with `services` used to replace its token with just
+      // those services (ADR-207).
+      mockHeld.mockResolvedValue(new Map([['drive', 'read']]));
+      const p = plan({ levels: { gmail: 'readwrite', drive: 'read' }, added: ['gmail'], kept: ['drive'] });
+      mockPlan.mockReturnValue(p);
+      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
+
+      const result = await handleAccounts({ operation: 'authenticate', email: 'a@test.com', services: 'gmail' });
+
+      expect(mockPlan).toHaveBeenCalledWith(expect.objectContaining({ named: ['gmail'], held: new Map([['drive', 'read']]) }));
+      expect(mockChangeGrant).toHaveBeenCalledWith('test-id', 'test-secret', 'a@test.com', p);
+      expect(mockAuthAdd).not.toHaveBeenCalled();
+      expect(result.text).toContain("Kept from this install's grant: drive");
+    });
+
+    it('adds an account this install does not hold, as before', async () => {
+      mockHeld.mockResolvedValue(new Map());
+      await handleAccounts({ operation: 'authenticate', email: 'new@test.com' });
+      expect(mockAuthAdd).toHaveBeenCalled();
+      expect(mockChangeGrant).not.toHaveBeenCalled();
+    });
+
     it('passes services through to narrow the first grant', async () => {
       await handleAccounts({ operation: 'authenticate', access: 'read', services: 'gmail,drive,calendar' });
       expect(mockAuthAdd).toHaveBeenCalledWith('test-id', 'test-secret', 'personal', undefined, 'read', 'gmail,drive,calendar');
@@ -360,7 +431,7 @@ describe('handleAccounts', () => {
       await expect(handleAccounts({
         operation: 'scopes', email: 'a@test.com', services: 'gmail', access: 'READ',
       })).rejects.toThrow(/access must be/);
-      expect(mockReauth).not.toHaveBeenCalled();
+      expect(mockChangeGrant).not.toHaveBeenCalled();
     });
   });
 
@@ -375,61 +446,99 @@ describe('handleAccounts', () => {
       process.env = originalEnv;
     });
 
-    it('re-authenticates with specified services', async () => {
-      mockReauth.mockResolvedValue({ status: 'success', account: 'a@test.com' });
+    it('keeps the services the install holds when the caller names one (#208)', async () => {
+      const held = () => new Map<string, 'read' | 'readwrite'>([['gmail', 'readwrite'], ['drive', 'readwrite'], ['calendar', 'readwrite']]);
+      mockHeld.mockResolvedValue(held());
+      const p = plan({ levels: { gmail: 'readwrite', drive: 'readwrite', calendar: 'readwrite' }, kept: ['drive', 'calendar'] });
+      mockPlan.mockReturnValue(p);
+      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
 
-      const result = await handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail,drive' });
+      const result = await handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail' });
 
-      expect(result.text).toContain('Scopes updated');
-      expect(result.text).toContain('gmail,drive');
-      // Defaults to full access when `access` is not given, so an existing caller
-      // authorizes exactly what it always did.
-      expect(mockReauth).toHaveBeenCalledWith('test-id', 'test-secret', 'gmail,drive', 'readwrite');
+      expect(mockPlan).toHaveBeenCalledWith(expect.objectContaining({
+        held: held(), named: ['gmail'], replace: false, access: undefined,
+      }));
+      expect(mockChangeGrant).toHaveBeenCalledWith('test-id', 'test-secret', 'a@test.com', p);
+      expect(result.text).toContain("Kept from this install's grant: drive, calendar");
+      expect(result.text).not.toContain('Removed');
+      expect(result.refs.kept).toEqual(['drive', 'calendar']);
     });
 
-    it('asks for read-only scopes when access is read', async () => {
-      mockReauth.mockResolvedValue({ status: 'success', account: 'a@test.com', access: 'read', stillAllowWrites: [] });
+    it('passes replace through and names what the install loses', async () => {
+      mockHeld.mockResolvedValue(new Map([['gmail', 'readwrite'], ['drive', 'readwrite']]));
+      mockPlan.mockReturnValue(plan({ levels: { gmail: 'readwrite' }, removed: ['drive'] }));
+      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
 
-      const result = await handleAccounts({
-        operation: 'scopes', email: 'a@test.com', services: 'gmail,drive', access: 'read',
-      });
+      const result = await handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail', replace: true });
 
-      expect(mockReauth).toHaveBeenCalledWith('test-id', 'test-secret', 'gmail,drive', 'read');
-      expect(result.text).toContain('read-only');
+      expect(mockPlan).toHaveBeenCalledWith(expect.objectContaining({ replace: true }));
+      expect(result.text).toContain('Removed (replace): drive');
+      expect(result.text).toContain('consent screen does not show removals');
+      expect(result.refs.removed).toEqual(['drive']);
+    });
+
+    it('passes a requested level through to the planner', async () => {
+      mockPlan.mockReturnValue(plan({ levels: { gmail: 'read', drive: 'read' } }));
+      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
+
+      await handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail,drive', access: 'read' });
+
+      expect(mockPlan).toHaveBeenCalledWith(expect.objectContaining({ named: ['gmail', 'drive'], access: 'read' }));
+    });
+
+    it('refuses to keep services it cannot see, for a credential that records none', async () => {
+      // A credential written before ADR-201 records no scopes. Building a plan from an
+      // empty held set would narrow it to the named services without saying so.
+      mockHeld.mockResolvedValue(undefined);
+
+      await expect(handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail' }))
+        .rejects.toThrow(/does not record which services it holds.*replace: true/s);
+      expect(mockChangeGrant).not.toHaveBeenCalled();
+    });
+
+    it('goes ahead for such a credential when the caller names the whole set with replace', async () => {
+      mockHeld.mockResolvedValue(undefined);
+      mockPlan.mockReturnValue(plan({ levels: { gmail: 'readwrite' } }));
+      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
+
+      await handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail', replace: true });
+
+      expect(mockPlan).toHaveBeenCalledWith(expect.objectContaining({ held: new Map(), replace: true }));
+      expect(mockChangeGrant).toHaveBeenCalled();
+    });
+
+    it('rejects a replace value that is not a boolean', async () => {
+      await expect(handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail', replace: 'yes' }))
+        .rejects.toThrow(/replace must be true or false/);
+      expect(mockChangeGrant).not.toHaveBeenCalled();
     });
 
     it('stops before the browser when a service has no read-only option', async () => {
       // Authorizing first and reporting after would leave a token that can write,
       // revocable only through Google's own settings page.
-      noReadOnlyFor('meet');
+      mockPlan.mockReturnValue(plan({ levels: { gmail: 'read', meet: 'read' }, stillAllowWrites: ['meet'] }));
       const result = await handleAccounts({
         operation: 'scopes', email: 'a@test.com', services: 'gmail,meet', access: 'read',
       });
 
-      expect(mockReauth).not.toHaveBeenCalled();
+      expect(mockChangeGrant).not.toHaveBeenCalled();
       expect(result.refs.status).toBe('needs-confirmation');
       expect(result.refs.stillAllowWrites).toEqual(['meet']);
-      expect(result.text).toContain('no read-only permission for');
-      expect(result.text).toContain('meet');
       expect(result.text).toContain('Nothing has been authorized yet');
-      // Both ways out are spelled for the caller.
       expect(result.text).toContain('confirmWriteAccess');
       expect(result.text).toContain('Leave meet out of');
     });
 
-    it('proceeds once the caller confirms', async () => {
-      noReadOnlyFor('meet');
-      mockReauth.mockResolvedValue({
-        status: 'success', account: 'a@test.com', access: 'read', stillAllowWrites: ['meet'],
-      });
+    it('proceeds once the caller confirms, and says what was granted', async () => {
+      mockPlan.mockReturnValue(plan({ levels: { gmail: 'read', meet: 'read' }, stillAllowWrites: ['meet'] }));
+      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
 
       const result = await handleAccounts({
         operation: 'scopes', email: 'a@test.com', services: 'gmail,meet',
         access: 'read', confirmWriteAccess: true,
       });
 
-      expect(mockReauth).toHaveBeenCalledWith('test-id', 'test-secret', 'gmail,meet', 'read');
-      // …and the response still says what was actually granted.
+      expect(mockChangeGrant).toHaveBeenCalled();
       expect(result.text).toContain('meet had no read-only option');
     });
 

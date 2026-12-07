@@ -1,5 +1,6 @@
 import { listAccounts, authenticateAndAddAccount, type ListedAccount } from '../../accounts/registry.js';
-import { checkAccountStatus, reauthWithServices, storedAccess, type AccountStatus } from '../../accounts/auth.js';
+import { changeGrant, checkAccountStatus, heldLevels, storedAccess, type AccountStatus } from '../../accounts/auth.js';
+import { planGrant, type GrantPlan } from '../../accounts/grant.js';
 import { scopesForServices, ALL_SERVICES, GOOGLE_PERMISSIONS_URL, type AccessLevel } from '../../accounts/oauth.js';
 import { getAccessToken, invalidateToken } from '../../accounts/token-service.js';
 import { disconnectAccount, type DisconnectResult } from '../account-disconnect.js';
@@ -98,16 +99,24 @@ function formatStatus(status: AccountStatus): { text: string; refs: Record<strin
   // Say what this account can DO, not just which scope strings it holds — the scope list
   // below is accurate and takes a Google reference to read.
   //
-  // `access` is the level ASKED FOR. An account confirmed through confirmWriteAccess is
-  // stored as 'read' while holding write scopes for the services that had no read-only
-  // option, so the declared level alone would assert something false. The services that
-  // stayed writable are stored with it and named here.
-  const stillWritable = status.stillAllowWrites ?? [];
-  const level = status.access === 'read'
-    ? (stillWritable.length
-      ? `[~] Read-only, except: **${stillWritable.join(', ')}** — those have no read-only option and can still be changed`
-      : '[x] Read-only — this account cannot send, edit or delete')
-    : '[x] Full access — this account can create, edit and delete';
+  //
+  // The level comes from the granted scopes, service by service, because that is what the
+  // token can do and what the call-time policy enforces. An install can hold some services
+  // read-only and others with full access (ADR-207). A credential that records no scopes
+  // falls back to the stored level and the services stored as still able to write.
+  const levels = Object.entries(status.levels ?? {});
+  const writable = levels.length
+    ? levels.filter(([, l]) => l === 'readwrite').map(([s]) => s)
+    : (status.access === 'read' ? status.stillAllowWrites ?? [] : []);
+  const readOnly = levels.length ? levels.some(([, l]) => l === 'read') : status.access === 'read';
+  const level = !readOnly
+    ? '[x] Full access — this account can create, edit and delete'
+    : writable.length
+      ? `[~] Read-only, except: **${writable.join(', ')}** — those can still be changed`
+      : '[x] Read-only — this account cannot send, edit or delete';
+  const perService = levels.length
+    ? [`**Services:** ${levels.map(([s, l]) => `${s} (${accessWords(l)})`).join(', ')}`]
+    : [];
   const scopeList = status.scopes.length > 0
     ? status.scopes.map(s => `- ${s.replace('https://www.googleapis.com/auth/', '')}`).join('\n')
     : '(no scopes)';
@@ -119,6 +128,7 @@ function formatStatus(status: AccountStatus): { text: string; refs: Record<strin
       valid,
       refresh,
       level,
+      ...perService,
       `**Scopes (${status.scopeCount}):**`,
       scopeList,
     ].join('\n'),
@@ -129,6 +139,7 @@ function formatStatus(status: AccountStatus): { text: string; refs: Record<strin
       scopes: status.scopes,
       access: status.access,
       stillAllowWrites: status.stillAllowWrites ?? [],
+      ...(levels.length ? { levels: status.levels } : {}),
     },
   };
 }
@@ -185,6 +196,50 @@ function requestedAccess(params: Record<string, unknown>): AccessLevel | undefin
     );
   }
   return raw;
+}
+
+/**
+ * A comma-separated service list, lowercased. A list that names nothing is rejected
+ * rather than read as "everything": asking for a narrow grant and silently getting the
+ * broadest one is the failure the parameter exists to prevent.
+ */
+function parseServices(raw: unknown): string[] {
+  if (typeof raw !== 'string') {
+    throw new Error(`services must be a comma-separated string, got ${typeof raw}`);
+  }
+  const names = [...new Set(raw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean))];
+  if (names.length === 0) {
+    throw new Error(`services names no service: '${raw}'. Give a comma-separated list (e.g. gmail,drive,calendar).`);
+  }
+  return names;
+}
+
+/** `gmail (full access), drive (read-only)`: what a plan leaves the install holding. */
+function describeLevels(plan: GrantPlan): string {
+  return [...plan.levels].map(([service, level]) => `${service} (${accessWords(level)})`).join(', ');
+}
+
+/** The lines a grant change adds to its response: what it added, kept, changed and dropped. */
+function describeChange(plan: GrantPlan): string {
+  const lines: string[] = [];
+  if (plan.added.length) lines.push(`- Added: ${plan.added.join(', ')}`);
+  if (plan.levelChanged.length) {
+    lines.push(`- Changed level: ${plan.levelChanged.map(s => `${s} → ${accessWords(plan.levels.get(s)!)}`).join(', ')}`);
+  }
+  if (plan.kept.length) lines.push(`- Kept from this install's grant: ${plan.kept.join(', ')}`);
+  if (plan.removed.length) {
+    lines.push(`- Removed (replace): ${plan.removed.join(', ')}. Google's consent screen does not show removals; tell the person these services no longer work on this install.`);
+  }
+  return lines.length ? `\n\n${lines.join('\n')}` : '';
+}
+
+/** The parts of a plan a response carries in refs. */
+function planRefs(plan: GrantPlan): Record<string, unknown> {
+  return {
+    services: [...plan.levels.keys()].join(','),
+    levels: Object.fromEntries(plan.levels),
+    added: plan.added, kept: plan.kept, removed: plan.removed, levelChanged: plan.levelChanged,
+  };
 }
 
 /** The access level to ask for, and why. */
@@ -298,23 +353,32 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
       const resolved = await resolveAccess(params, email);
       const access = resolved.access;
       // Optional: narrow the first grant to named services (same format as `scopes`).
-      // Absent means every service, exactly as before — the argument is only passed
-      // through when a caller actually supplied it. A supplied value that names nothing
-      // is rejected rather than read as "everything": asking to narrow and silently
-      // getting the broadest grant is the failure this parameter exists to prevent.
-      let services: string | undefined;
-      if (params.services !== undefined) {
-        if (typeof params.services !== 'string') {
-          throw new Error(`services must be a comma-separated string, got ${typeof params.services}`);
-        }
-        const names = params.services.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-        if (names.length === 0) {
-          throw new Error(
-            `services names no service: '${params.services}'. ` +
-            `Give a comma-separated list (e.g. gmail,drive,calendar) or omit it for every service.`,
-          );
-        }
-        services = names.join(',');
+      // Absent means every service, exactly as before.
+      const services = params.services !== undefined ? parseServices(params.services).join(',') : undefined;
+
+      // An account this install already holds is a grant change, built the way `scopes`
+      // builds one: every service it holds is kept, so reconnecting can never narrow it
+      // (ADR-207).
+      const held = email ? await heldLevels(email) : undefined;
+      if (email && held && held.size > 0) {
+        const plan = planGrant({
+          held, named: (services ?? ALL_SERVICES).split(','),
+          access: requestedAccess(params), defaultAccess: access,
+        });
+        const warning = writeAccessWarning(
+          plan.stillAllowWrites, params,
+          `manage_accounts {"operation":"authenticate","email":"${email}",${services ? `"services":"${services}",` : ''}"access":"read","confirmWriteAccess":true}`,
+          true,
+        );
+        if (warning) return warning;
+        const result = await changeGrant(clientId, clientSecret, email, plan);
+        const statusText = result.status === 'success'
+          ? `Account re-authenticated: **${result.account}**: ${describeLevels(plan)}${describeChange(plan)}`
+          : `Authentication failed: ${result.error}`;
+        return {
+          text: statusText + nextSteps('accounts', 'authenticate'),
+          refs: { status: result.status, account: result.account, email: result.account, ...planRefs(plan) },
+        };
       }
 
       // Check what this access level would actually grant BEFORE opening a browser.
@@ -396,38 +460,59 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
 
     case 'scopes': {
       const email = params.email as string;
-      const services = params.services as string;
       if (!email) throw new Error('email is required for scopes');
-      if (!services) throw new Error('services is required for scopes (comma-separated: gmail,drive,calendar,sheets,etc.)');
+      if (params.services === undefined) {
+        throw new Error('services is required for scopes (comma-separated: gmail,drive,calendar,sheets,etc.)');
+      }
+      if (params.replace !== undefined && typeof params.replace !== 'boolean') {
+        throw new Error(`replace must be true or false, got ${typeof params.replace}`);
+      }
+      const named = parseServices(params.services);
+      const replace = params.replace === true;
       const clientId = process.env.GOOGLE_CLIENT_ID;
       const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
       if (!clientId || !clientSecret) {
         throw new Error('GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables are required');
       }
+
+      // Each install's token is its grant (ADR-207). The request keeps every service this
+      // install holds unless the caller says replace, because Google's consent screen
+      // shows only what is being added and never what is being lost.
+      const held = await heldLevels(email);
+      if (held === undefined && !replace) {
+        throw new Error(
+          `The credential for ${email} does not record which services it holds, so scopes cannot keep them. ` +
+          `Name every service it should hold and pass replace: true, e.g. ` +
+          `manage_accounts {"operation":"scopes","email":"${email}","services":"${ALL_SERVICES}","replace":true}`,
+        );
+      }
       const resolved = await resolveAccess(params, email);
-      const access = resolved.access;
+      const plan = planGrant({
+        held: held ?? new Map(), named, access: requestedAccess(params), defaultAccess: resolved.access, replace,
+      });
 
       // Same gate as authenticate — say it before the browser opens, not after.
       const warning = writeAccessWarning(
-        scopesForServices(services, access).stillAllowWrites,
+        plan.stillAllowWrites,
         params,
-        `manage_accounts {"operation":"scopes","email":"${email}","services":"${services}","access":"read","confirmWriteAccess":true}`,
+        `manage_accounts {"operation":"scopes","email":"${email}","services":"${named.join(',')}",` +
+          `${replace ? '"replace":true,' : ''}"access":"read","confirmWriteAccess":true}`,
         true,
       );
       if (warning) return warning;
 
-      const result = await reauthWithServices(clientId, clientSecret, services, access);
-      const grantNote = result.stillAllowWrites?.length
-        ? `\n\n> Read-only was requested. ${result.stillAllowWrites.join(', ')} had no read-only option and can still be changed by this account.`
+      const result = await changeGrant(clientId, clientSecret, email, plan);
+      const grantNote = plan.stillAllowWrites.length
+        ? `\n\n> Read-only was requested. ${plan.stillAllowWrites.join(', ')} had no read-only option and can still be changed by this account.`
         : '';
       const statusText = result.status === 'success'
-        ? `Scopes updated for **${result.account}**: ${services} (${accessWords(access)}${accessNote(resolved)})${grantNote}`
+        ? `Scopes updated for **${result.account}**: ${describeLevels(plan)}${describeChange(plan)}${grantNote}`
         : `Scope update failed: ${result.error}`;
       return {
         text: statusText + nextSteps('accounts', 'scopes', { email }),
         refs: {
-          status: result.status, email: result.account, services,
-          access, accessFrom: resolved.from, stillAllowWrites: result.stillAllowWrites ?? [],
+          status: result.status, email: result.account, replace, ...planRefs(plan),
+          accessFrom: resolved.from, stillAllowWrites: plan.stillAllowWrites,
         },
       };
     }
