@@ -58,7 +58,7 @@ claude mcp add google-workspace \
 
 That's it — no file to edit. Verify with `/mcp`.
 
-This adds the server to the current project only. Add `--scope user` to use it in every project.
+This adds the server to the current project only. To use it in every project, put `--scope user` right after `claude mcp add`; anything after `--` goes to `npx`.
 
 ---
 
