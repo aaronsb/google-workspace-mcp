@@ -69,7 +69,7 @@ make check            # type-check, lint, test, build, smoke
 | Command | What it does |
 |---|---|
 | `npm run generate-api-surface` | Rewrites [api-surface.md](api-surface.md) from Google's live Discovery documents. |
-| `npm run generate-descriptor` | Regenerates `src/google/descriptor.json`. A CI drift gate runs this with `--check` and fails if the committed artifact is stale. |
+| `npm run generate-descriptor` | Regenerates `src/google/descriptor.json`. The CI drift gate ([descriptor-drift.yml](../.github/workflows/descriptor-drift.yml)) runs this with `--check` every week and fails if the committed artifact is stale. |
 | `make coverage` | Prints the coverage table, every uncovered operation, and every parameter gap in a covered operation. |
 | `make coverage-update` | Writes the result to `coverage-baseline.json`. |
 
