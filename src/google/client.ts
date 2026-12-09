@@ -34,6 +34,9 @@ export interface CallOptions {
   fetchImpl?: typeof fetch;
 }
 
+/** A Google call that has not answered in this long is stalled; fail it instead of hanging. */
+const CALL_TIMEOUT_MS = 60_000;
+
 function resolve(descriptor: ApiDescriptor, service: string, resourcePath: string): {
   svc: ApiDescriptor['services'][string];
   method: ApiMethod;
@@ -166,6 +169,7 @@ export async function call<S extends GoogleService>(
         ...(request.body ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(request.body ? { body: JSON.stringify(request.body) } : {}),
+      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
 
     const text = await response.text();
