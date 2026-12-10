@@ -59,7 +59,7 @@ related:
 
 ## Summary
 
-- **Decided:** Each install of the server holds its own token for an account, and that token is the install's grant. A grant change on one install never revokes, so it never touches another install's token. `scopes` asks for the services this install's token holds plus the services named; `replace: true` asks for exactly the services named and narrows this install's token only. A service the caller does not name keeps the access level it has. The server never requests `include_granted_scopes`. Google's consent screen stays the place where the person approves what an install may do.
+- **Decided:** Each install of the server holds its own token for an account, and that token is the install's grant. A grant change on one install never revokes, so it never touches another install's token. `scopes` asks for the services this install's token holds plus the services named; `replace: true` asks for exactly the services named and narrows this install's token only. A service the caller does not name keeps the scopes it holds. The server never requests `include_granted_scopes`. Google's consent screen stays the place where the person approves what an install may do.
 - **Trades away:** Google's grant for an account is the union of every install's tokens, so narrowing on one install does not remove anything from it, and the person's Google permissions page can list more than any one install uses. A permission another install already holds is not listed again on this install's consent screen: the person approves it with Continue, without seeing it named.
 - **One-way?** No. It changes how the server builds and replaces one install's credential; nothing on disk or at Google is converted.
 - **Probes:** *Confident (independent-installs):* a right added on one machine must not change what another machine can do. *Not confident (unlisted-permission):* that approving a permission another install already holds, with Continue and without seeing it named, is acceptable.
@@ -89,12 +89,16 @@ A grant change is the person's decision, made on Google's consent screen. The se
 
 - `scopes` without `replace` asks for the services this install's token holds, read from its granted scopes, plus the services named.
 - `scopes` with `replace: true` asks for exactly the services named. The response names every service this install loses, because the consent screen cannot.
-- A service the caller names gets the access level the caller asks for. A service the caller does not name keeps the level it has, read from its granted scopes. An install can therefore be read-only for some services and full access for others; `status` describes the level per service.
-- An install whose credential records no scopes (written before ADR-201 added them) has no known held set. `scopes` without `replace` is refused for it, with the call that names the services explicitly.
+- A service the caller names gets the access level the caller asks for, with that level's full scope set. A service the caller does not name keeps exactly the scopes it holds, not the full set for its level: asking for the full set would re-request a permission the person unticked, which Google grants without listing it when another install holds it. An install can therefore be read-only for some services and full access for others; `status` describes the level per service.
+- An install whose credential records no scopes (written before ADR-201 added them), or cannot be read, has no known held set. `scopes` without `replace` is refused for it, with the call that names the services explicitly; the refusal names the kind of read failure and never the file's text. With `replace`, the response says that what the install held before is unknown.
+- Addresses are matched to the stored account without regard to case, so a change spelled differently still finds what the install holds.
+- The response reports what Google granted, which can be less than was asked when the person unticks a permission, and names each service granted below what was asked.
 
 ### 4. `authenticate`
 
-`authenticate` for an account this install holds builds its request the way section 3 does. `authenticate` without an account, or for an account this install does not hold, adds the account; a disconnected account is asked for again at the level it had (ADR-205). If the person signs in, on the consent screen, as an account this install already holds and the new token would drop something the stored one has, the new token is discarded, not revoked, the stored credential stays, and the response asks for the call again with that account named.
+`authenticate` for an account this install holds builds its request the way section 3 does, and is refused the same way when the credential has no known held set. A disconnected account counts as held: its record keeps the granted scopes, so it is asked for again service by service, at the level each had (ADR-205). `authenticate` without an account, or for an account this install does not hold, adds the account.
+
+Which account is authorized is decided on the consent screen, and a token for the wrong account is discarded, not revoked, with the stored credential left as it was. A grant change was built from what this install holds for one account, so a token for any other account is discarded. When adding an account, a token for an account this install already holds is discarded if saving it would change any service's level, a raise included, and the response names the `scopes` call that changes it on purpose.
 
 ### 5. The refusal hint
 
@@ -112,7 +116,7 @@ The safety policy's refusal (ADR-202) keeps naming the `scopes` call for the one
 
 - Narrowing with `replace: true` narrows one install; Google's grant and the person's permissions page keep what other installs, or earlier tokens, were granted. Only revocation (`remove`, or the person's Google Account page) shrinks it, and that ends every install's token.
 - A permission another install already holds is approved on this install with Continue, without being listed.
-- The single `access` field on a credential no longer describes a mixed install; `status` and the stored-level default (ADR-205) read the level per service.
+- The single `access` field on a credential no longer describes a mixed install; `status`, the account list and the reconnect after a refusal (ADR-205) read the level per service from the granted scopes.
 
 ### Neutral
 
