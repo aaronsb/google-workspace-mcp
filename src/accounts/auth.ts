@@ -283,7 +283,7 @@ async function runOAuth(
   plannedFor?: string,
 ): Promise<AuthResult> {
   try {
-    const result = await runOAuthFlow(clientId, clientSecret, scopes);
+    const result = await runOAuthFlow(clientId, clientSecret, scopes, plannedFor);
 
     // Credential files are named by the address's slug, and this address would share its
     // file with another account's, so saving it could overwrite that one (#249).
