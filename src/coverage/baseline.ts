@@ -122,8 +122,34 @@ export function generateBaseline(
   };
 }
 
+function sortedEntries<T, R>(record: Record<string, T>, map: (value: T) => R): Record<string, R> {
+  return Object.fromEntries(
+    Object.keys(record).sort().map(key => [key, map(record[key])] as const),
+  );
+}
+
+/**
+ * Sort the map keys (services, operations, params) and keep each entry's field order.
+ *
+ * Google's Discovery documents return keys in no fixed order, so a baseline written in
+ * input order reordered itself on every regeneration, and a 17-entry change showed up as
+ * a 929-line diff (#256). `scripts/generate-descriptor.mjs` sorts the descriptor for the
+ * same reason.
+ */
+function canonicalBaseline(baseline: CoverageBaseline): CoverageBaseline {
+  return {
+    ...baseline,
+    services: sortedEntries(baseline.services, svc => ({
+      ...svc,
+      operations: sortedEntries(svc.operations, op => (
+        op.params ? { ...op, params: sortedEntries(op.params, v => v) } : op
+      )),
+    })),
+  };
+}
+
 export function writeBaseline(baseline: CoverageBaseline, filePath?: string): string {
   const resolved = resolvePath(filePath);
-  fs.writeFileSync(resolved, JSON.stringify(baseline, null, 2) + '\n');
+  fs.writeFileSync(resolved, JSON.stringify(canonicalBaseline(baseline), null, 2) + '\n');
   return resolved;
 }
