@@ -95,6 +95,22 @@ export async function readCredential(email: string): Promise<AuthorizedUserCrede
   return parsed as unknown as AuthorizedUserCredential;
 }
 
+/**
+ * Say why a credential could not be read, without repeating the error's message.
+ *
+ * The message can carry the file's own text: V8's JSON.parse errors quote a snippet of
+ * the input, which in a credential file is part of a refresh token or client secret, and
+ * a filesystem error names the file's path. stderr often ends up in an MCP client's log
+ * file, and a tool response goes to the model, so this names only the kind of failure
+ * (#243).
+ */
+export function describeReadFailure(err: unknown): string {
+  if (err instanceof SyntaxError) return 'the credential file is not valid JSON';
+  const code = (err as { code?: unknown } | null)?.code;
+  if (typeof code === 'string') return code;
+  return err instanceof Error ? err.name : 'unknown error';
+}
+
 /** Delete the credential file. Returns false when there was none to delete. */
 export async function removeCredential(email: string): Promise<boolean> {
   try {
