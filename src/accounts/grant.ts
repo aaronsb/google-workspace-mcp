@@ -10,8 +10,10 @@
  *
  * Google's consent screen shows only permissions not granted before, and never what is
  * being lost. A change therefore keeps every service this install holds unless the caller
- * says `replace`, and a service the caller does not name keeps the level it has. Nothing
- * disappears that the caller did not name.
+ * says `replace`, and a service the caller does not name keeps the scopes it holds: not
+ * the full set for its level, which could ask again for a permission the person unticked,
+ * and which Google would grant silently when another install already holds it. Nothing
+ * appears or disappears that the caller did not name.
  */
 import { SERVICE_SCOPE_MAP, anyScopesFor, scopesForServices, writeScopesFor, type AccessLevel } from './oauth.js';
 
@@ -39,6 +41,11 @@ export function levelsFromScopes(scopes: string[]): ServiceLevels {
 export interface GrantRequest {
   /** What this install's token holds now; empty for an install that holds no token. */
   held: ServiceLevels;
+  /**
+   * The scopes `held` was read from. A service the caller does not name keeps exactly
+   * these; without them it is asked for the full set of its level.
+   */
+  heldScopes?: string[];
   /** The services the caller named, lowercased. */
   named: string[];
   /** The level the caller asked for, applied to every named service. */
@@ -86,12 +93,22 @@ export function planGrant(req: GrantRequest): GrantPlan {
     }
   }
 
+  const heldScopes = new Set(req.heldScopes ?? []);
   const scopes = new Set<string>();
   const stillAllowWrites: string[] = [];
   for (const [service, level] of levels) {
     const resolved = scopesForServices(service, level);
-    for (const scope of resolved.scopes) scopes.add(scope);
     stillAllowWrites.push(...resolved.stillAllowWrites);
+    const keepAsHeld = kept.includes(service)
+      ? anyScopesFor(service).filter((scope) => heldScopes.has(scope))
+      : [];
+    if (keepAsHeld.length > 0) {
+      // scopesForServices adds the base scopes; a kept service adds only its own.
+      for (const scope of scopesForServices('', level).scopes) scopes.add(scope);
+      for (const scope of keepAsHeld) scopes.add(scope);
+    } else {
+      for (const scope of resolved.scopes) scopes.add(scope);
+    }
   }
 
   return {

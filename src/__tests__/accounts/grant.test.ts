@@ -110,6 +110,22 @@ describe('planGrant', () => {
     expect(plan.kept).toEqual([]);
   });
 
+  it('keeps an unnamed service at the scopes it holds, not the full set for its level', () => {
+    // gmail.settings.basic and contacts.other.readonly were unticked or never granted. Asking
+    // for them again would re-prompt the person, or, where another install holds them,
+    // have Google grant them to this install without showing them.
+    const held = [...BASE, `${G}gmail.modify`, `${G}contacts`];
+    const plan = planGrant({ held: levelsFromScopes(held), heldScopes: held, named: ['drive'] });
+    expect(sorted(plan.scopes)).toEqual(sorted([...BASE, `${G}gmail.modify`, `${G}contacts`, `${G}drive`]));
+    expect(plan.kept).toEqual(['gmail', 'contacts']);
+  });
+
+  it('asks for the full set of a named service even when it is held with fewer scopes', () => {
+    const held = [...BASE, `${G}gmail.modify`];
+    const plan = planGrant({ held: levelsFromScopes(held), heldScopes: held, named: ['gmail'] });
+    expect(sorted(plan.scopes)).toEqual(sorted([...BASE, `${G}gmail.modify`, `${G}gmail.settings.basic`]));
+  });
+
   it('rejects an unknown service name', () => {
     expect(() => planGrant({ held: new Map(), named: ['gmial'] })).toThrow("Unknown service: 'gmial'");
   });
