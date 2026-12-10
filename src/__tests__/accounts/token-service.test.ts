@@ -194,14 +194,17 @@ describe('token refresh timeout', () => {
         if (init?.signal?.aborted) reject(init.signal.reason);
       })) as typeof fetch);
 
-    const guard = new Promise((resolve) => setTimeout(() => resolve('hung'), 2000));
-    const outcome = await Promise.race([
-      getAccessToken('stalled@example.com').catch((e) => e),
-      guard,
-    ]);
+    try {
+      const guard = new Promise((resolve) => setTimeout(() => resolve('hung'), 2000));
+      const outcome = await Promise.race([
+        getAccessToken('stalled@example.com').catch((e) => e),
+        guard,
+      ]);
 
-    expect(outcome).toBeInstanceOf(TokenRefreshError);
-    expect((outcome as Error).message).toContain('timed out');
-    vi.restoreAllMocks();
+      expect(outcome).toBeInstanceOf(TokenRefreshError);
+      expect((outcome as Error).message).toContain('timed out');
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
