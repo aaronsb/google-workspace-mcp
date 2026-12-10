@@ -5,18 +5,18 @@
  * - List: default timeMin to today start, include calendarId in output
  * - Agenda: rich helper with day-range params, calendarId per event
  * - Freebusy: custom handler (POST body via --json, not --params)
- * - Create: custom response formatting with event details + --meet flag; colorId, recurrence, timeZone;
- *   eventType (out of office, focus time, working location, birthday)
+ * - Create: custom response formatting with event details + --meet flag; colorId, recurrence, timeZone,
+ *   reminders; eventType (out of office, focus time, working location, birthday)
  * - Delete: custom confirmation message
  */
 
 import { createHash } from 'node:crypto';
 
 import { call } from '../../google/client.js';
-import { formatEventList, formatEventDetail, eventTypeLabel } from '../../server/formatting/markdown.js';
+import { formatEventList, formatEventDetail, eventTypeLabel, describeReminders } from '../../server/formatting/markdown.js';
 import { requireString, optionalString } from '../../server/handlers/validate.js';
 import { allDayDate, exclusiveEndDate, allDayRange } from './dates.js';
-import { eventColorId, parseRecurrence, isGiven, validTimeZone } from './event-fields.js';
+import { eventColorId, parseRecurrence, parseReminders, isGiven, validTimeZone } from './event-fields.js';
 import { eventTypeParam, refuseTypedQuickAdd, typedEventFields, typedEventUpdate } from './event-types.js';
 import type { ServicePatch, PatchContext } from '../../factory/types.js';
 import type { HandlerResponse } from '../../server/formatting/markdown.js';
@@ -440,6 +440,7 @@ export const calendarPatch: ServicePatch = {
         );
       }
       const colorId = isGiven(params.colorId) ? eventColorId(params.colorId) : undefined;
+      const reminders = isGiven(params.reminders) ? parseReminders(params.reminders) : undefined;
 
       // Attendees are an ARRAY OF OBJECTS in the event body, not a repeated scalar.
       // All-day events use `date` (YYYY-MM-DD); timed ones use `dateTime` (RFC 3339).
@@ -456,6 +457,7 @@ export const calendarPatch: ServicePatch = {
       }
       if (recurrence) body.recurrence = recurrence;
       if (colorId) body.colorId = colorId;
+      if (reminders) body.reminders = reminders;
       if (params.description) body.description = String(params.description);
       if (params.location) body.location = String(params.location);
       if (params.attendees) {
@@ -494,6 +496,7 @@ export const calendarPatch: ServicePatch = {
           (params.location ? `**Where:** ${params.location}\n` : '') +
           (body.recurrence ? `**Repeats:** ${(body.recurrence as string[]).join('; ')}\n` : '') +
           (colorId ? `**Colour:** ${colorId}\n` : '') +
+          (reminders ? `**Reminders:** ${describeReminders(reminders)}\n` : '') +
           `**Calendar:** ${calendarId}\n` +
           `**Event ID:** ${data.id ?? 'unknown'}`,
         refs: {
@@ -528,6 +531,7 @@ export const calendarPatch: ServicePatch = {
       if (params.description !== undefined) body.description = String(params.description);
       if (params.location !== undefined) body.location = String(params.location);
       if (isGiven(params.colorId)) body.colorId = eventColorId(params.colorId);
+      if (isGiven(params.reminders)) body.reminders = parseReminders(params.reminders);
       // `recurrence` REPLACES the event's whole rule list (patch semantics for arrays).
       const recurrence = isGiven(params.recurrence) ? parseRecurrence(params.recurrence) : undefined;
       if (recurrence) body.recurrence = recurrence;
@@ -689,7 +693,7 @@ export const calendarPatch: ServicePatch = {
           throw new Error('timeZone has nothing to change on an all-day event; all-day events carry no time zone');
         }
         throw new Error(
-          'update requires at least one field to change: summary, start, end, description, location, attendees, meet, colorId, recurrence, timeZone, chatStatus, or the working location fields',
+          'update requires at least one field to change: summary, start, end, description, location, attendees, meet, colorId, recurrence, timeZone, reminders, chatStatus, or the working location fields',
         );
       }
 
