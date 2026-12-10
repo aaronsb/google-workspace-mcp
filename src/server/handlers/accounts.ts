@@ -11,6 +11,7 @@ import { nextSteps } from '../formatting/next-steps.js';
 import { getActivePolicies } from '../../factory/safety.js';
 import { manifest } from '../../factory/registry.js';
 import { checkWorkspaceStatus } from '../../executor/workspace.js';
+import { sharedSlugMessage, sharesSlug } from '../../executor/paths.js';
 import { VERSION } from '../../version.js';
 import type { HandlerResponse } from '../handler.js';
 
@@ -298,6 +299,8 @@ function unknownGrantRefusal(email: string, held: Extract<HeldGrant, { state: 'u
  * each matched without regard to case; else the address as given.
  */
 async function storedAddress(given: string): Promise<string> {
+  // Refused before the browser opens; the sign-in would refuse to save it anyway (#249).
+  if (sharesSlug(given)) throw new Error(sharedSlugMessage(given));
   return (await findRegisteredAccount(given))?.email ?? (await storedCredentialAddress(given)) ?? given;
 }
 

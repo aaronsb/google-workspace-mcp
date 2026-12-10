@@ -185,15 +185,18 @@ describe('reconnecting an account this install holds', () => {
     expect(mockFlow).not.toHaveBeenCalled();
   });
 
-  it('keeps the stored spelling of a local part that contains _dot_', async () => {
-    // first_dot_last@ and first.last@ share a file name, so the address is not rebuilt from it.
+  it('refuses before the browser an address that would share its credential file (#249)', async () => {
+    // first_dot_last@ and first.last@ share a file name, so the server cannot hold either safely.
     store.creds.set('first_dot_last@corp.com', credential([...BASE, `${G}drive`]));
-    browserSignsInAs('first_dot_last@corp.com');
 
-    const result = await handleAccounts({ operation: 'scopes', email: 'First_dot_Last@corp.com', services: 'gmail' });
-
-    expect(result.refs.status).toBe('success');
-    expect(requested()).toContain(`${G}drive`);
+    for (const call of [
+      { operation: 'scopes', email: 'First_dot_Last@corp.com', services: 'gmail' },
+      { operation: 'authenticate', email: 'first_dot_last@corp.com' },
+    ]) {
+      const err = await refusal(handleAccounts(call));
+      expect(err.message).toContain('same name as another address');
+    }
+    expect(mockFlow).not.toHaveBeenCalled();
   });
 
   it('finds a disconnected record without regard to case when the registry has no entry', async () => {

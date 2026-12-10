@@ -2,7 +2,7 @@ import {
   readCredential, saveCredential, hasCredential, readDisconnectedRecord, removeDisconnectedRecord,
   describeReadFailure, listCredentials, listDisconnectedRecords,
 } from './credentials.js';
-import { credentialPath, emailToSlug } from '../executor/paths.js';
+import { credentialPath, emailToSlug, sharedSlugMessage, sharesSlug } from '../executor/paths.js';
 import { runOAuthFlow, scopesForServices, ALL_SERVICES } from './oauth.js';
 import type { AccessLevel } from './oauth.js';
 import { levelsFromScopes, storedLevelFor, type GrantPlan, type ServiceLevels } from './grant.js';
@@ -284,6 +284,17 @@ async function runOAuth(
 ): Promise<AuthResult> {
   try {
     const result = await runOAuthFlow(clientId, clientSecret, scopes);
+
+    // Credential files are named by the address's slug, and this address would share its
+    // file with another account's, so saving it could overwrite that one (#249).
+    if (sharesSlug(result.email)) {
+      return {
+        status: 'error',
+        account: result.email,
+        errorType: 'AddressSharesCredentialFile',
+        error: `Nothing was saved. ${sharedSlugMessage(result.email)}`,
+      };
+    }
 
     // Which account is authorized is decided in the browser, so the token may be for an
     // account other than the one the request was built for. A rejected token is

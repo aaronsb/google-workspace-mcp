@@ -17,6 +17,24 @@ export function credentialsDir(): string {
   return path.join(dataDir(), 'credentials');
 }
 
+/**
+ * Whether `email` would get the same slug as another address. emailToSlug drops `/` and
+ * `\` and spells `@` and `.` as `_at_` and `_dot_`, so an address that holds any of those
+ * shares its slug with another one: `a_dot_b@x.com` and `a.b@x.com` both make
+ * `a_dot_b_at_x_dot_com`. Credential files and workspace folders are named by the slug, so
+ * such an address is refused rather than given another account's file (#249). Case is
+ * ignored, as case-insensitive file systems ignore it.
+ */
+export function sharesSlug(email: string): boolean {
+  return /[/\\]|_at_|_dot_/iu.test(email);
+}
+
+/** Why `email` cannot be held, said to the person: its credential file would collide. */
+export function sharedSlugMessage(email: string): string {
+  return `${email} contains "_at_", "_dot_", "/" or "\\", so its credential file would have the same name as ` +
+    `another address's (a_dot_b@x.com and a.b@x.com both become a_dot_b_at_x_dot_com), and this server cannot hold that account.`;
+}
+
 export function emailToSlug(email: string): string {
   // Strip path separators to prevent traversal, then preserve uniqueness
   const safe = email.replace(/[/\\]/g, '');

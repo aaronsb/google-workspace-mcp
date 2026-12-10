@@ -246,3 +246,26 @@ describe('adding an account', () => {
     expect((await authenticateAccount('id', 'secret')).status).toBe('success');
   });
 });
+
+// Credential files are named by emailToSlug, which spells `.` as `_dot_` and `@` as `_at_`,
+// so a.b@x.com and a_dot_b@x.com would share one file (#249).
+describe('an address that would share its credential file', () => {
+  it.each(['a_dot_b@x.com', 'mail_at_home@x.com', 'A_DOT_B@x.com'])('refuses to save a token for %s', async (address) => {
+    holds({});
+    browserSignsInAs(address);
+
+    const result = await authenticateAccount('id', 'secret');
+
+    expect(result.status).toBe('error');
+    expect(result.errorType).toBe('AddressSharesCredentialFile');
+    expect(result.error).toContain(address);
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it('still saves an ordinary address with dots and underscores', async () => {
+    holds({});
+    browserSignsInAs('first.last_name@x.com');
+
+    expect((await authenticateAccount('id', 'secret')).status).toBe('success');
+  });
+});
