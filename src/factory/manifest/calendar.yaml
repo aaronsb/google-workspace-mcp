@@ -248,6 +248,88 @@ operations:
       officeDeskId:
         type: string
         description: "Desk id of an officeLocation working location. Optional."
+      previewToken:
+        type: string
+        description: "On `update`, the token `previewUpdate` returned for this exact change. Needed only when the change moves, stretches or re-repeats an out-of-office or focus-time event that declines conflicting invitations: Google would decline the meetings in its new window and send each decline to the organizer, so `update` refuses that change until its preview has been seen. Good for 30 minutes."
+    defaults:
+      calendarId: primary
+
+  previewUpdate:
+    type: list
+    description: "evaluate an `update` without making it. For a change that moves, stretches or re-repeats an out-of-office or focus-time event that declines conflicting invitations, lists the invitations in the new window Google would decline and whose organizers would get the decline, and returns the previewToken `update` needs. Any other change needs no preview and gets none. Takes the same parameters as `update`."
+    resource: events.get
+    params:
+      calendarId:
+        type: string
+        description: "Calendar ID. Use the `calendars` operation to list available IDs; required for events on shared calendars. Defaults to 'primary' on the event operations (`list`, `get`, `create`, `quickAdd`, `update`, `delete`). On `agenda`, a calendar name or ID to filter to — OMIT it to span all calendars, and do not pass 'primary', which is an API alias rather than an id agenda matches on. On `freebusy`, a comma-separated list of calendar IDs to check IN ADDITION to your own."
+      eventId:
+        type: string
+        description: "Event ID"
+        required: true
+      summary:
+        type: string
+        description: "Event title"
+      start:
+        type: string
+        description: "Start time (ISO 8601) — or a DATE (YYYY-MM-DD) when allDay is true"
+      end:
+        type: string
+        description: "End time (ISO 8601) — or, when allDay is true, a DATE (YYYY-MM-DD) that is the INCLUSIVE last day; the exclusive end date the Calendar API requires is computed for you. Optional for all-day events: a missing end (or one equal to start) makes a one-day event."
+      allDay:
+        type: boolean
+        description: "Whether the event is all-day. When true, start and end are DATES (YYYY-MM-DD — an ISO datetime's date part is used) and end, if given, is the INCLUSIVE last day; the exclusive end date the Calendar API requires is computed for you. Omit it (or pass false) for a timed event with start/end as dateTime — pass false with new datetimes to convert an all-day event back to a timed one. On `update`, converting TO all-day needs only one of start/end; the other is derived from the event on record. Converting FROM all-day needs both, because the missing one would need a time of day only you can choose."
+      description:
+        type: string
+        description: "Event description or notes"
+      location:
+        type: string
+        description: "Event location"
+      attendees:
+        type: string
+        description: "Comma-separated email addresses. On `update`, whatever you pass REPLACES the existing list — addresses you leave out are removed, and an empty string clears everyone. OMIT the parameter to leave the attendee list untouched while changing other fields. On `freebusy`, the addresses whose availability to check."
+      meet:
+        type: boolean
+        description: "Add a Google Meet video conference link. On `update`, true adds a link and false REMOVES an existing one; omit it to leave the link as it is."
+      colorId:
+        type: string
+        description: "Event colour, a number from 1 to 11 (the Calendar API's event colours: 1 lavender, 2 sage, 3 grape, 4 flamingo, 5 banana, 6 tangerine, 7 peacock, 8 graphite, 9 blueberry, 10 basil, 11 tomato). Omit to use the calendar's default colour. `update` can change a colour but cannot remove one."
+      reminders:
+        type: string
+        description: "When Google reminds the owner of this event. A comma-separated list of up to 5 `method:minutes` entries, where method is popup or email and minutes (0 to 40320, four weeks) is how long before the start: `popup:10080,popup:2880,email:1440` is a popup a week and two days before and an email a day before. For an all-day event the minutes count back from midnight at the start of its first day. `default` uses the calendar's default reminders and `none` turns them all off. Omit it on `create` for the calendar's default; on `update`, omit it to leave the reminders as they are, or pass a list to REPLACE them. `get` shows an event's current reminders."
+      recurrence:
+        type: string
+        description: "Repeat rule, RFC 5545, one line per line of the string: `RRULE:FREQ=WEEKLY;BYDAY=MO,WE`, optionally followed by `EXDATE:20260506T090000Z` lines for skipped days. A bare `FREQ=...` gets its RRULE: prefix. A TIMED event needs `timeZone` too. On `update`, what you pass REPLACES the whole rule list; omit it to leave the repeat as it is. `update` cannot remove a repeat rule."
+      timeZone:
+        type: string
+        description: "IANA time zone of start and end for a timed event, such as Europe/Amsterdam. Required when `recurrence` is set on a timed event, because Google expands the rule in that zone; otherwise optional (without it, start and end carry their own UTC offset). Ignored for all-day events."
+      sendUpdates:
+        type: string
+        enum: [all, externalOnly, none]
+        default: all
+        description: "Who Google emails about this change, on `create`, `quickAdd`, `update` and `delete`. 'all' (default) emails every guest an invitation, update or cancellation; 'externalOnly' emails only guests outside your Google Workspace domain; 'none' sends no email. Under the draft-only-email safety policy it is 'none' when left out, and 'all' or 'externalOnly' is refused."
+      chatStatus:
+        type: string
+        enum: [available, doNotDisturb]
+        description: "Chat status during a focusTime event: 'available' or 'doNotDisturb'. Only for focusTime events, on `create` and `update`; on other types, `create` refuses it and Google refuses it on `update`."
+      workingLocation:
+        type: string
+        enum: [homeOffice, officeLocation, customLocation]
+        description: "Where a workingLocation event says you work: 'homeOffice', 'officeLocation' or 'customLocation'. Required with eventType workingLocation on `create`, and on `update` whenever a working location field is changed, since the new location replaces the old one whole."
+      workingLocationLabel:
+        type: string
+        description: "Name shown for an officeLocation or customLocation working location. Not for homeOffice."
+      officeBuildingId:
+        type: string
+        description: "Building id of an officeLocation working location, from the organization's Resources (Admin SDK resources.buildings). Optional."
+      officeFloorId:
+        type: string
+        description: "Floor id of an officeLocation working location. Optional."
+      officeFloorSectionId:
+        type: string
+        description: "Floor section id of an officeLocation working location. Optional."
+      officeDeskId:
+        type: string
+        description: "Desk id of an officeLocation working location. Optional."
     defaults:
       calendarId: primary
 

@@ -109,7 +109,8 @@ function refuseForeign(params: Record<string, unknown>, names: string[], owner: 
  *
  * Out of office and focus time are sent with `autoDeclineMode: declineNone`. The other modes
  * decline invitations on the caller's calendar after the call returns, which is a standing
- * effect (ADR-309); until that has a preview, they are not offered.
+ * effect (ADR-309). Creating with them would need a preview of its own, so they are not
+ * offered; moving an event made in Calendar with one goes through decline-preview.ts.
  */
 export function typedEventFields(
   eventType: CreatableEventType,

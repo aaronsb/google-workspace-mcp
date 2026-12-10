@@ -624,7 +624,7 @@ describe('calendarPatch', () => {
         'user@test.com',
       );
 
-      const body = (await requestFor('calendar', 'events.patch', mockCall.mock.calls[0][2])).body!;
+      const body = (await requestFor('calendar', 'events.patch', mockCall.mock.calls.find((c) => c[1] === 'events.patch')![2])).body!;
       // The null counterpart is what lets events.patch clear an all-day event's
       // `date` fields; without it the merge leaves both shapes set and Google 400s.
       expect(body.start).toEqual({ dateTime: '2026-05-01T10:00:00Z', date: null });
@@ -638,7 +638,7 @@ describe('calendarPatch', () => {
         'user@test.com',
       );
 
-      const body = (await requestFor('calendar', 'events.patch', mockCall.mock.calls[0][2])).body!;
+      const body = (await requestFor('calendar', 'events.patch', mockCall.mock.calls.find((c) => c[1] === 'events.patch')![2])).body!;
       expect(body.start).toEqual({ date: '2026-07-12', dateTime: null });
       expect(body.end).toEqual({ date: '2026-07-15', dateTime: null });
     });
@@ -703,7 +703,9 @@ describe('calendarPatch', () => {
       expect(mockCall).toHaveBeenCalledTimes(1);
     });
 
-    it('does not spend a lookup when both start and end are supplied', async () => {
+    it('spends one read, to check the event declines nothing, when both start and end are supplied', async () => {
+      // A move of an event that declines conflicting invitations needs a preview (ADR-309),
+      // so its timing changes cost one read; the shape of the event needs no second one.
       mockCall.mockResolvedValue({ id: 'evt-1' });
 
       await calendarPatch.customHandlers!.update(
@@ -711,7 +713,7 @@ describe('calendarPatch', () => {
         'user@test.com',
       );
 
-      expect(mockCall).toHaveBeenCalledTimes(1);
+      expect(mockCall.mock.calls.map((c) => c[1])).toEqual(['events.get', 'events.patch']);
     });
 
     it('converts comma-separated attendees string into array of {email}', async () => {
@@ -721,7 +723,7 @@ describe('calendarPatch', () => {
         'user@test.com',
       );
 
-      const body = (await requestFor('calendar', 'events.patch', mockCall.mock.calls[0][2])).body!;
+      const body = (await requestFor('calendar', 'events.patch', mockCall.mock.calls.find((c) => c[1] === 'events.patch')![2])).body!;
       expect(body.attendees).toEqual([
         { email: 'a@b.com' },
         { email: 'c@d.com' },
@@ -740,7 +742,7 @@ describe('calendarPatch', () => {
       // wholesale), so read it off the params — an empty array in the body would
       // otherwise be indistinguishable from "absent" only if it were dropped.
       expect(mockCall.mock.calls[0][2].attendees).toEqual([]);
-      const body = (await requestFor('calendar', 'events.patch', mockCall.mock.calls[0][2])).body!;
+      const body = (await requestFor('calendar', 'events.patch', mockCall.mock.calls.find((c) => c[1] === 'events.patch')![2])).body!;
       expect(body.attendees).toEqual([]);
     });
 
@@ -973,7 +975,7 @@ describe('calendarPatch', () => {
     // `timeZone`; the tool used to drop all three. Asserted on what Google is sent.
     const base = { summary: 'Standup', start: '2026-05-04T09:00:00', end: '2026-05-04T09:15:00' };
     const bodyOf = async (resource: string) =>
-      (await requestFor('calendar', resource, mockCall.mock.calls[0][2])).body!;
+      (await requestFor('calendar', resource, mockCall.mock.calls.find((c) => c[1] === resource)![2])).body!;
 
     describe('create', () => {
       it('sends colorId when given', async () => {
@@ -1216,7 +1218,7 @@ describe('calendarPatch', () => {
     // Without these an event got the calendar's default notification and nothing else.
     const base = { summary: 'Dentist', start: '2026-05-04T09:00:00', end: '2026-05-04T09:30:00' };
     const bodyOf = async (resource: string) =>
-      (await requestFor('calendar', resource, mockCall.mock.calls[0][2])).body!;
+      (await requestFor('calendar', resource, mockCall.mock.calls.find((c) => c[1] === resource)![2])).body!;
 
     it('sends reminder overrides on create, in the order given', async () => {
       mockCall.mockResolvedValue(calendarInsertResponse);
@@ -1293,7 +1295,7 @@ describe('calendarPatch', () => {
     // creation and refuses an event whose fixed fields are wrong. Asserted on what Google is sent.
     const timed = { summary: 'Away', start: '2027-01-20T09:00:00Z', end: '2027-01-20T17:00:00Z' };
     const bodyOf = async (resource: string) =>
-      (await requestFor('calendar', resource, mockCall.mock.calls[0][2])).body!;
+      (await requestFor('calendar', resource, mockCall.mock.calls.find((c) => c[1] === resource)![2])).body!;
     const create = (params: Record<string, unknown>) =>
       calendarPatch.customHandlers!.create(params, 'user@test.com');
     const update = (params: Record<string, unknown>) =>

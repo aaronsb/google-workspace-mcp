@@ -108,6 +108,17 @@ Where Google has no update method (Gmail filters have none), `update` is a gated
 - Under the `draft-only-email` safety policy, a filter that forwards is blocked: it would send every future match.
 - Scope: `gmail.settings.basic` joins `SERVICE_SCOPE_MAP.gmail`. `create` and `delete` accept only that scope. `list`, `get` and `preview` are covered by the `gmail.modify` and `gmail.readonly` scopes accounts already hold. The read-only map does not change.
 
+### Applying this to calendar events that decline invitations
+
+Added 2026-12-10, when event types (#261) came in. An out-of-office or focus-time event made in Google Calendar can decline invitations that overlap it (`autoDeclineMode`). Moving it, stretching it or changing its repeat rule makes Google decline the meetings in the new window and send each decline to the meeting's organizer, after the call returns and on meetings the call never saw; `sendUpdates` does not govern those declines, because the event has no guests of its own. A change to such an event's timing is therefore gated like a filter.
+
+- Operations on `manage_calendar`: `previewUpdate` takes the parameters of `update`. For a gated change it lists the invitations from others in the new window that are not already declined, names each organizer and the decline message, and returns the token. `update` refuses a gated change without it. Any other change needs no preview, and `previewUpdate` says so without minting a token.
+- The token binds the event, its timing as stored, and the change, less a new Meet link's request id, which is made fresh on each call.
+- For `declineOnlyNewConflictingInvitations`, no existing meeting is declined; the preview says the window that declines later invitations moves.
+- A repeat rule change lists the conflicts of the first occurrence and says that later occurrences decline their own.
+- `update` reads the event once whenever a change moves its timing, to learn whether it declines anything.
+- `create` makes out-of-office and focus-time events with `declineNone` only. Offering the declining modes on create would need a preview of its own, and is not offered.
+
 ## Consequences
 
 ### Positive

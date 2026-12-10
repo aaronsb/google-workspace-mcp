@@ -1,0 +1,199 @@
+/**
+ * Moving an event that declines conflicting invitations needs a preview first (ADR-309).
+ *
+ * An out-of-office or focus-time event made in Google Calendar can decline every invitation
+ * that overlaps it. Moving or stretching it through `update` makes Google decline the
+ * meetings in the new window and send the decline to each organizer, which the call never
+ * sees. `previewUpdate` lists those meetings and mints the token; `update` refuses the move
+ * without it. Every other update runs as before.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../../google/client.js');
+
+import { call } from '../../../google/client.js';
+import { calendarPatch } from '../../../services/calendar/patch.js';
+import { runAsToolCall } from '../../../server/call-context.js';
+import { loadManifest } from '../../../factory/generator.js';
+
+const mockCall = vi.mocked(call);
+const ACCOUNT = 'me@example.com';
+
+const away = (mode: string, extra: Record<string, unknown> = {}) => ({
+  id: 'ooo-1', summary: 'Away', eventType: 'outOfOffice', status: 'confirmed',
+  start: { dateTime: '2027-03-01T09:00:00-06:00' }, end: { dateTime: '2027-03-01T17:00:00-06:00' },
+  outOfOfficeProperties: { autoDeclineMode: mode, declineMessage: 'Out today' },
+  ...extra,
+});
+
+/** What the calendar holds in the window the event would move into. */
+const inNewWindow = [
+  { id: 'inv-1', summary: 'Planning', status: 'confirmed',
+    start: { dateTime: '2027-03-02T10:00:00-06:00' }, end: { dateTime: '2027-03-02T11:00:00-06:00' },
+    organizer: { email: 'bob@example.com' },
+    attendees: [{ email: ACCOUNT, self: true, responseStatus: 'needsAction' }, { email: 'bob@example.com', organizer: true }] },
+  { id: 'own-1', summary: 'My own meeting', status: 'confirmed',
+    start: { dateTime: '2027-03-02T13:00:00-06:00' }, end: { dateTime: '2027-03-02T14:00:00-06:00' },
+    organizer: { email: ACCOUNT, self: true }, attendees: [{ email: ACCOUNT, self: true, organizer: true }] },
+  { id: 'gone-1', summary: 'Already declined', status: 'confirmed',
+    start: { dateTime: '2027-03-02T15:00:00-06:00' }, end: { dateTime: '2027-03-02T16:00:00-06:00' },
+    organizer: { email: 'carol@example.com' }, attendees: [{ email: ACCOUNT, self: true, responseStatus: 'declined' }] },
+  { id: 'ooo-1', summary: 'Away', status: 'confirmed',
+    start: { dateTime: '2027-03-01T09:00:00-06:00' }, end: { dateTime: '2027-03-01T17:00:00-06:00' } },
+];
+
+function calendarHolds(event: Record<string, unknown>) {
+  mockCall.mockImplementation(async (_service: string, resource: string) => {
+    if (resource === 'events.get') return event;
+    if (resource === 'events.list') return { items: inNewWindow };
+    if (resource === 'events.patch') return { id: event.id, summary: event.summary };
+    throw new Error(`unexpected ${resource}`);
+  });
+}
+
+const move = { eventId: 'ooo-1', start: '2027-03-02T09:00:00-06:00', end: '2027-03-02T17:00:00-06:00' };
+const patched = () => mockCall.mock.calls.filter((c) => c[1] === 'events.patch');
+const update = (params: Record<string, unknown>) => runAsToolCall(() => calendarPatch.customHandlers!.update(params, ACCOUNT));
+const preview = (params: Record<string, unknown>) => runAsToolCall(() => calendarPatch.customHandlers!.previewUpdate(params, ACCOUNT));
+
+beforeEach(() => { mockCall.mockReset(); });
+
+describe('update on an event that declines conflicting invitations', () => {
+  it('refuses a move without a preview, and sends nothing', async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    const res = await update(move);
+
+    expect(res.refs.blocked).toBe(true);
+    expect(res.text).toContain('previewUpdate');
+    expect(res.text).toContain('declines');
+    expect(patched()).toEqual([]);
+  });
+
+  it('refuses stretching it by its end alone', async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    const res = await update({ eventId: 'ooo-1', end: '2027-03-03T17:00:00-06:00' });
+
+    expect(res.refs.blocked).toBe(true);
+    expect(patched()).toEqual([]);
+  });
+
+  it('applies the move with the token its preview returned', async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    const previewed = await preview(move);
+    const res = await update({ ...move, previewToken: previewed.refs.previewToken });
+
+    expect(res.refs.blocked).toBeUndefined();
+    expect(patched()).toHaveLength(1);
+    expect(patched()[0][2]).toMatchObject({ eventId: 'ooo-1', start: { dateTime: move.start }, end: { dateTime: move.end } });
+  });
+
+  it('refuses a token previewed for a different change', async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    const previewed = await preview(move);
+    const res = await update({ ...move, end: '2027-03-02T18:00:00-06:00', previewToken: previewed.refs.previewToken });
+
+    expect(res.refs.blocked).toBe(true);
+    expect(res.text).toContain('does not match this change');
+    expect(patched()).toEqual([]);
+  });
+
+  it('refuses a token minted in the same call', async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    const res = await runAsToolCall(async () => {
+      const previewed = await calendarPatch.customHandlers!.previewUpdate(move, ACCOUNT);
+      return calendarPatch.customHandlers!.update({ ...move, previewToken: previewed.refs.previewToken }, ACCOUNT);
+    });
+
+    expect(res.refs.blocked).toBe(true);
+    expect(patched()).toEqual([]);
+  });
+
+  it('gates a focus-time event the same way', async () => {
+    calendarHolds({
+      ...away('declineOnlyNewConflictingInvitations'), eventType: 'focusTime', outOfOfficeProperties: undefined,
+      focusTimeProperties: { autoDeclineMode: 'declineOnlyNewConflictingInvitations', chatStatus: 'doNotDisturb' },
+    });
+
+    expect((await update(move)).refs.blocked).toBe(true);
+  });
+
+  it('lets a change that does not touch the timing through without a preview or an extra read', async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    const res = await update({ eventId: 'ooo-1', summary: 'Away (dentist)' });
+
+    expect(res.refs.blocked).toBeUndefined();
+    expect(mockCall.mock.calls.map((c) => c[1])).toEqual(['events.patch']);
+  });
+
+  it('lets a move of an event that declines nothing through', async () => {
+    calendarHolds(away('declineNone'));
+
+    const res = await update(move);
+
+    expect(res.refs.blocked).toBeUndefined();
+    expect(patched()).toHaveLength(1);
+  });
+
+  it('lets a move of an ordinary event through', async () => {
+    calendarHolds({ id: 'ooo-1', summary: 'Standup', start: { dateTime: '2027-03-01T09:00:00-06:00' }, end: { dateTime: '2027-03-01T09:15:00-06:00' } });
+
+    expect((await update(move)).refs.blocked).toBeUndefined();
+    expect(patched()).toHaveLength(1);
+  });
+});
+
+describe('previewUpdate', () => {
+  it('lists the invitations Google would decline and who hears about it', async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    const res = await preview(move);
+
+    // Only invitations from others that are not already declined; not the event itself.
+    expect(res.refs.wouldDecline).toBe(1);
+    expect(res.text).toContain('Planning');
+    expect(res.text).toContain('bob@example.com');
+    expect(res.text).not.toContain('My own meeting');
+    expect(res.text).not.toContain('Already declined');
+    expect(res.text).toContain('Out today');
+    expect(typeof res.refs.previewToken).toBe('string');
+    expect(patched()).toEqual([]);
+    const listed = mockCall.mock.calls.find((c) => c[1] === 'events.list')![2];
+    expect(listed).toMatchObject({ timeMin: move.start, timeMax: move.end, singleEvents: true });
+  });
+
+  it('says no existing meeting is declined for an event that declines only new invitations', async () => {
+    calendarHolds(away('declineOnlyNewConflictingInvitations'));
+
+    const res = await preview(move);
+
+    expect(res.refs.wouldDecline).toBe(0);
+    expect(res.text).toContain('invitations that arrive later');
+    expect(typeof res.refs.previewToken).toBe('string');
+    expect(mockCall.mock.calls.some((c) => c[1] === 'events.list')).toBe(false);
+  });
+
+  it('says no preview is needed for a change that declines nothing', async () => {
+    calendarHolds(away('declineNone'));
+
+    const res = await preview(move);
+
+    expect(res.text).toContain('needs no preview');
+    expect(res.refs.previewToken).toBeUndefined();
+  });
+
+  it('is declared in the manifest with update, which takes the token', () => {
+    const ops = loadManifest().services.calendar.operations;
+    expect(ops.previewUpdate).toBeDefined();
+    expect(ops.previewUpdate.type).not.toBe('action');
+    expect(Object.keys(ops.previewUpdate.params ?? {})).toEqual(
+      expect.arrayContaining(['eventId', 'start', 'end', 'recurrence', 'allDay', 'timeZone']),
+    );
+    expect(ops.update.params?.previewToken?.type).toBe('string');
+  });
+});
