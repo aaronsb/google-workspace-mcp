@@ -29,6 +29,9 @@ operations:
         type: string
         description: "Free-text search terms to filter events"
         maps_to: q
+      eventTypes:
+        type: string
+        description: "On `list` and `agenda`, only events of these types, comma-separated: default, outOfOffice, focusTime, workingLocation, birthday, fromGmail. Omit to list every type. To create an event of a type, `create` takes `eventType`."
     defaults:
       calendarId: primary
       singleEvents: true
@@ -50,6 +53,9 @@ operations:
       week:
         type: boolean
         description: "Show this week's events"
+      eventTypes:
+        type: string
+        description: "On `list` and `agenda`, only events of these types, comma-separated: default, outOfOffice, focusTime, workingLocation, birthday, fromGmail. Omit to list every type. To create an event of a type, `create` takes `eventType`."
 
   get:
     type: detail
@@ -115,6 +121,33 @@ operations:
         enum: [all, externalOnly, none]
         default: all
         description: "Who Google emails about this change, on `create`, `quickAdd`, `update` and `delete`. 'all' (default) emails every guest an invitation, update or cancellation; 'externalOnly' emails only guests outside your Google Workspace domain; 'none' sends no email. Under the draft-only-email safety policy it is 'none' when left out, and 'all' or 'externalOnly' is refused."
+      eventType:
+        type: string
+        enum: [default, outOfOffice, focusTime, workingLocation, birthday]
+        description: "Kind of event, on `create` only: Google fixes it when the event is made, and `update` refuses it. 'outOfOffice' and 'focusTime' are timed events, and are created without auto-declining any invitation. 'workingLocation' needs `workingLocation`, and is timed or a single all-day day. 'birthday' is a single all-day day that repeats yearly; the server sets the rule, and Google refuses a birthday with a description or location. The three status types work only on primary calendars, and only for accounts that have the feature; Google refuses them elsewhere and says why. To filter `list` by type, use `eventTypes`."
+      chatStatus:
+        type: string
+        enum: [available, doNotDisturb]
+        description: "Chat status during a focusTime event: 'available' or 'doNotDisturb'. Only for focusTime events, on `create` and `update`; on other types, `create` refuses it and Google refuses it on `update`."
+      workingLocation:
+        type: string
+        enum: [homeOffice, officeLocation, customLocation]
+        description: "Where a workingLocation event says you work: 'homeOffice', 'officeLocation' or 'customLocation'. Required with eventType workingLocation on `create`, and on `update` whenever a working location field is changed, since the new location replaces the old one whole."
+      workingLocationLabel:
+        type: string
+        description: "Name shown for an officeLocation or customLocation working location. Not for homeOffice."
+      officeBuildingId:
+        type: string
+        description: "Building id of an officeLocation working location, from the organization's Resources (Admin SDK resources.buildings). Optional."
+      officeFloorId:
+        type: string
+        description: "Floor id of an officeLocation working location. Optional."
+      officeFloorSectionId:
+        type: string
+        description: "Floor section id of an officeLocation working location. Optional."
+      officeDeskId:
+        type: string
+        description: "Desk id of an officeLocation working location. Optional."
 
   quickAdd:
     type: action
@@ -186,6 +219,29 @@ operations:
         enum: [all, externalOnly, none]
         default: all
         description: "Who Google emails about this change, on `create`, `quickAdd`, `update` and `delete`. 'all' (default) emails every guest an invitation, update or cancellation; 'externalOnly' emails only guests outside your Google Workspace domain; 'none' sends no email. Under the draft-only-email safety policy it is 'none' when left out, and 'all' or 'externalOnly' is refused."
+      chatStatus:
+        type: string
+        enum: [available, doNotDisturb]
+        description: "Chat status during a focusTime event: 'available' or 'doNotDisturb'. Only for focusTime events, on `create` and `update`; on other types, `create` refuses it and Google refuses it on `update`."
+      workingLocation:
+        type: string
+        enum: [homeOffice, officeLocation, customLocation]
+        description: "Where a workingLocation event says you work: 'homeOffice', 'officeLocation' or 'customLocation'. Required with eventType workingLocation on `create`, and on `update` whenever a working location field is changed, since the new location replaces the old one whole."
+      workingLocationLabel:
+        type: string
+        description: "Name shown for an officeLocation or customLocation working location. Not for homeOffice."
+      officeBuildingId:
+        type: string
+        description: "Building id of an officeLocation working location, from the organization's Resources (Admin SDK resources.buildings). Optional."
+      officeFloorId:
+        type: string
+        description: "Floor id of an officeLocation working location. Optional."
+      officeFloorSectionId:
+        type: string
+        description: "Floor section id of an officeLocation working location. Optional."
+      officeDeskId:
+        type: string
+        description: "Desk id of an officeLocation working location. Optional."
     defaults:
       calendarId: primary
 
