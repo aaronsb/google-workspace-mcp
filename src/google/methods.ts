@@ -206,7 +206,7 @@ export type GmailMethod =
   | 'users.threads.untrash'
   | 'users.watch';
 
-/** 18 methods declared by Google for meet v2. */
+/** 24 methods declared by Google for meet v2. */
 export type MeetMethod =
   | 'conferenceRecords.get'
   | 'conferenceRecords.list'
@@ -225,6 +225,12 @@ export type MeetMethod =
   | 'spaces.create'
   | 'spaces.endActiveConference'
   | 'spaces.get'
+  | 'spaces.members.batchUpdate'
+  | 'spaces.members.create'
+  | 'spaces.members.delete'
+  | 'spaces.members.get'
+  | 'spaces.members.list'
+  | 'spaces.members.patch'
   | 'spaces.patch';
 
 /** 24 methods declared by Google for people v1. */

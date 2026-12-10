@@ -34,6 +34,9 @@ export interface CallOptions {
   fetchImpl?: typeof fetch;
 }
 
+/** A Google call that has not answered in this long is stalled; fail it instead of hanging. */
+const CALL_TIMEOUT_MS = 60_000;
+
 function resolve(descriptor: ApiDescriptor, service: string, resourcePath: string): {
   svc: ApiDescriptor['services'][string];
   method: ApiMethod;
@@ -159,16 +162,26 @@ export async function call<S extends GoogleService>(
   const token = await getAccessToken(options.account);
 
   for (let attempt = 0; ; attempt++) {
-    const response = await doFetch(request.url, {
-      method: request.method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(request.body ? { 'Content-Type': 'application/json' } : {}),
-      },
-      ...(request.body ? { body: JSON.stringify(request.body) } : {}),
-    });
-
-    const text = await response.text();
+    let response: Response;
+    let text: string;
+    try {
+      response = await doFetch(request.url, {
+        method: request.method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(request.body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(request.body ? { body: JSON.stringify(request.body) } : {}),
+        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      });
+      // The signal also covers reading the body, so a stall mid-response times out too.
+      text = await response.text();
+    } catch (err) {
+      if (err instanceof Error && err.name === 'TimeoutError') {
+        throw new Error(timeoutMessage(service, resourcePath, request.method), { cause: err });
+      }
+      throw err;
+    }
     const json = parseJson(text);
 
     if (response.ok) return json;
@@ -194,6 +207,18 @@ export async function call<S extends GoogleService>(
       method: request.method,
     });
   }
+}
+
+/**
+ * A timeout is not retried here: for a write, Google may have applied the change before
+ * it went quiet, and sending it again could send the mail or create the event twice.
+ * The message says so, so the agent checks before it retries.
+ */
+function timeoutMessage(service: string, resourcePath: string, method: string): string {
+  const base = `Google did not answer ${service} ${resourcePath} within ${CALL_TIMEOUT_MS / 1000}s.`;
+  return method === 'GET'
+    ? `${base} Try again.`
+    : `${base} The change may have been applied; check before you try again.`;
 }
 
 /** 429 = rate limited. 5xx = Google having a moment. Both are worth another go. */
