@@ -133,4 +133,43 @@ describe('call() timeout', () => {
 
     expect(seen[0]).toBeInstanceOf(AbortSignal);
   });
+
+  /** A fetch that never answers and only gives up when the caller's signal aborts. */
+  function stalledFetch(): typeof fetch {
+    return ((_url: unknown, init?: RequestInit) => new Promise((_resolve, reject) => {
+      if (init?.signal?.aborted) return reject(init.signal.reason);
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+    })) as typeof fetch;
+  }
+
+  it('names the stalled call and warns that a write may have landed', async () => {
+    // Stands in for a 60s timeout that has already elapsed.
+    const spy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(
+      AbortSignal.abort(new DOMException('timed out', 'TimeoutError')),
+    );
+    try {
+      const err = await call('gmail', 'users.messages.send', { userId: 'me', requestBody: { raw: 'x' } },
+        { account: ACCOUNT, descriptor, fetchImpl: stalledFetch() }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain('gmail users.messages.send');
+      expect((err as Error).message).toContain('60s');
+      expect((err as Error).message).toMatch(/may have (been applied|landed)/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('does not warn about a landed change when the stalled call was a read', async () => {
+    const spy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(
+      AbortSignal.abort(new DOMException('timed out', 'TimeoutError')),
+    );
+    try {
+      const err = await call('gmail', 'users.messages.get', { userId: 'me', id: 'msg-1' },
+        { account: ACCOUNT, descriptor, fetchImpl: stalledFetch() }).catch((e: unknown) => e);
+      expect((err as Error).message).toContain('gmail users.messages.get');
+      expect((err as Error).message).not.toMatch(/may have/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
