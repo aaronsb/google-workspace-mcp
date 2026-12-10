@@ -210,6 +210,8 @@ describe('adding an account', () => {
     expect(result.status).toBe('error');
     expect(result.errorType).toBe('SignedInAsHeldAccount');
     expect(result.error).toContain('gmail (read-only → full access)');
+    // Reconnecting without changing anything is the likely intent, so that call is named.
+    expect(result.error).toContain('{"operation":"authenticate","email":"a@test.com"}');
     expect(mockSave).not.toHaveBeenCalled();
   });
 

@@ -96,9 +96,9 @@ A grant change is the person's decision, made on Google's consent screen. The se
 
 ### 4. `authenticate`
 
-`authenticate` for an account this install holds builds its request the way section 3 does, and is refused the same way when the credential has no known held set. A disconnected account counts as held: its record keeps the granted scopes, so it is asked for again service by service, at the level each had (ADR-205). `authenticate` without an account, or for an account this install does not hold, adds the account.
+`authenticate` for an account this install holds builds its request the way section 3 does, and is refused the same way when the credential has no known held set. A disconnected account counts as held: its record keeps the granted scopes, so it is asked for again service by service, at the level each had (ADR-205). With no services named, `authenticate` names none, so it asks for exactly what the install holds; with `access` and no services, it asks for every held service at that level. `authenticate` without an account, or for an account this install does not hold, adds the account.
 
-Which account is authorized is decided on the consent screen, and a token for the wrong account is discarded, not revoked, with the stored credential left as it was. A grant change was built from what this install holds for one account, so a token for any other account is discarded. When adding an account, a token for an account this install already holds is discarded if saving it would change any service's level, a raise included, and the response names the `scopes` call that changes it on purpose.
+Which account is authorized is decided on the consent screen, and a token for the wrong account is discarded, not revoked, with the stored credential left as it was. A grant change was built from what this install holds for one account, so a token for any other account is discarded. When adding an account, a token for an account this install already holds is discarded if saving it would change any service's level, a raise included, or if the stored credential has no known held set; the response names the `authenticate` call that reconnects it as it is and the `scopes` call that changes it on purpose.
 
 ### 5. The refusal hint
 

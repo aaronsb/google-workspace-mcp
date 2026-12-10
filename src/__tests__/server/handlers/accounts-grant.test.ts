@@ -39,6 +39,8 @@ vi.mock('../../../accounts/credentials.js', async (importOriginal) => {
     }),
     saveCredential: vi.fn(async (email: string, cred: unknown) => { store.creds.set(email, cred); return `/creds/${email}.json`; }),
     readDisconnectedRecord: vi.fn(async (email: string) => store.records.get(email)),
+    // Credential files are named by the slug of the address as stored.
+    listCredentials: vi.fn(async () => [...store.creds.keys()].map(e => e.replace(/@/g, '_at_').replace(/\./g, '_dot_'))),
     removeDisconnectedRecord: vi.fn(async (email: string) => store.records.delete(email)),
   };
 });
@@ -137,11 +139,42 @@ describe('reconnecting after Google refused the token', () => {
 
     await handleAccounts({ operation: 'authenticate', email: 'a@test.com' });
 
-    // docs had full access and keeps it; gmail stays read-only.
-    expect(requested()).toContain(`${G}documents`);
-    expect(requested()).not.toContain(`${G}documents.readonly`);
-    expect(requested()).toContain(`${G}gmail.readonly`);
-    expect(requested()).not.toContain(`${G}gmail.modify`);
+    // docs had full access and keeps it; gmail stays read-only; nothing else is added.
+    expect([...requested()].sort()).toEqual([...BASE, `${G}gmail.readonly`, `${G}documents`].sort());
+  });
+});
+
+describe('reconnecting an account this install holds', () => {
+  it('asks for exactly what it holds when no services are named', async () => {
+    // gmail.settings.basic was never granted; reconnecting must not ask for it, or for
+    // any service the install does not hold.
+    store.registered = ['a@test.com'];
+    store.creds.set('a@test.com', credential([...BASE, `${G}gmail.modify`]));
+    browserSignsInAs('a@test.com');
+
+    const result = await handleAccounts({ operation: 'authenticate', email: 'a@test.com' });
+
+    expect([...requested()].sort()).toEqual([...BASE, `${G}gmail.modify`].sort());
+    expect(result.refs.added).toEqual([]);
+  });
+
+  it('applies a requested level to every service it holds when no services are named', async () => {
+    store.registered = ['a@test.com'];
+    store.creds.set('a@test.com', credential([...BASE, `${G}gmail.modify`, `${G}drive`]));
+    browserSignsInAs('a@test.com');
+
+    await handleAccounts({ operation: 'authenticate', email: 'a@test.com', access: 'read' });
+
+    expect([...requested()].sort()).toEqual([...BASE, `${G}gmail.readonly`, `${G}drive.readonly`].sort());
+  });
+
+  it('finds a credential by its address without regard to case when the registry has no entry', async () => {
+    store.creds.set('alice@example.com', credential([...BASE, `${G}gmail.modify`, `${G}drive`]));
+    browserSignsInAs('alice@example.com');
+
+    await handleAccounts({ operation: 'scopes', email: 'Alice@example.com', services: 'calendar' });
+
+    expect(requested()).toEqual(expect.arrayContaining([`${G}drive`, `${G}gmail.modify`, `${G}calendar`]));
   });
 });
 
@@ -180,6 +213,29 @@ describe('a credential that cannot say what it holds', () => {
     expect(result.text).toContain('What this install held before is unknown');
   });
 
+  it('refuses to replace such a credential when adding an account signs in as it', async () => {
+    store.registered = ['a@test.com'];
+    store.creds.set('a@test.com', credential(undefined));
+    browserSignsInAs('a@test.com');
+
+    const result = await handleAccounts({ operation: 'authenticate', services: 'gmail' });
+
+    expect(result.refs.status).toBe('error');
+    expect(result.text).toContain('"replace":true');
+    expect(store.creds.get('a@test.com')).toEqual(credential(undefined));
+  });
+
+  it('reports status for an unreadable credential without quoting the file', async () => {
+    store.registered = ['a@test.com'];
+    store.creds.set('a@test.com', '{"refresh_token":FAKE-TOKEN-TEXT}');
+
+    const err = await refusal(handleAccounts({ operation: 'status', email: 'a@test.com' }));
+
+    expect(err.message).toContain('the credential file is not valid JSON');
+    expect(err.message).toContain('"replace":true');
+    expect(err.message).not.toContain('FAKE-TOKEN-TEXT');
+  });
+
   it('refuses authenticate with services for a credential that records no scopes', async () => {
     // Saving a gmail-only token here would drop whatever the old credential held.
     store.registered = ['a@test.com'];
@@ -202,6 +258,9 @@ describe('what the response reports', () => {
     expect(result.text).toContain('Not granted as asked: drive');
     expect(result.text).not.toMatch(/drive \(full access\)/);
     expect(result.refs.notGranted).toEqual(['drive']);
+    // levels is what Google granted; plannedLevels is what was asked.
+    expect(result.refs.levels).toEqual({ gmail: 'readwrite' });
+    expect(result.refs.plannedLevels).toEqual({ gmail: 'readwrite', drive: 'readwrite' });
   });
 
   it('saves nothing when the browser signs in as another account', async () => {
@@ -214,6 +273,9 @@ describe('what the response reports', () => {
 
     expect(result.refs.status).toBe('error');
     expect(result.text).toContain('signed in as b@test.com, not a@test.com');
+    // The way forward for someone who meant b is named too.
+    expect(result.text).toContain('{"operation":"authenticate","email":"b@test.com"}');
+    expect(result.refs).not.toHaveProperty('levels');
     expect(savedScopes('b@test.com')).toEqual([...BASE, `${G}gmail.modify`]);
   });
 });

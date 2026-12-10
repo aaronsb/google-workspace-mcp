@@ -1,5 +1,8 @@
 import { listAccounts, authenticateAndAddAccount, findRegisteredAccount, type ListedAccount } from '../../accounts/registry.js';
-import { changeGrant, checkAccountStatus, heldGrant, storedAccess, type AccountStatus, type AuthResult, type HeldGrant } from '../../accounts/auth.js';
+import {
+  changeGrant, checkAccountStatus, heldGrant, replaceCall, storedAccess, storedCredentialAddress,
+  type AccountStatus, type AuthResult, type HeldGrant,
+} from '../../accounts/auth.js';
 import { levelsFromScopes, planGrant, type GrantPlan, type ServiceLevels } from '../../accounts/grant.js';
 import { scopesForServices, ALL_SERVICES, GOOGLE_PERMISSIONS_URL, type AccessLevel } from '../../accounts/oauth.js';
 import { getAccessToken, invalidateToken } from '../../accounts/token-service.js';
@@ -286,16 +289,23 @@ function grantChangeResult(
 function unknownGrantRefusal(email: string, held: Extract<HeldGrant, { state: 'unknown' }>, operation: string): Error {
   return new Error(
     `${operation} cannot keep what this install holds for ${email}, because ${held.reason}. ` +
-    `Name every service it should hold and pass replace: true, e.g. ` +
-    `manage_accounts {"operation":"scopes","email":"${email}","services":"${ALL_SERVICES}","replace":true}`,
+    `Name every service it should hold and pass replace: true, e.g. ${replaceCall(email)}`,
   );
 }
 
-/** The parts of a plan a response carries in refs. */
+/**
+ * The address an account is stored under: its registry entry, else its credential file,
+ * each matched without regard to case; else the address as given.
+ */
+async function storedAddress(given: string): Promise<string> {
+  return (await findRegisteredAccount(given))?.email ?? (await storedCredentialAddress(given)) ?? given;
+}
+
+/** The parts of a plan a response carries in refs. `levels`, what Google granted, is added on success. */
 function planRefs(plan: GrantPlan): Record<string, unknown> {
   return {
     services: [...plan.levels.keys()].join(','),
-    levels: Object.fromEntries(plan.levels),
+    plannedLevels: Object.fromEntries(plan.levels),
     added: plan.added, kept: plan.kept, removed: plan.removed, levelChanged: plan.levelChanged,
   };
 }
@@ -410,21 +420,25 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
       const given = (params.email as string | undefined)?.trim() || undefined;
       // Credential files are named by the address as stored, so a reconnect that spells it
       // with different case must still find what this install holds.
-      const email = given ? (await findRegisteredAccount(given))?.email ?? given : undefined;
+      const email = given ? await storedAddress(given) : undefined;
       const resolved = await resolveAccess(params, email);
       const access = resolved.access;
-      // Optional: narrow the first grant to named services (same format as `scopes`).
-      // Absent means every service, exactly as before.
+      // Optional: the services to ask for (same format as `scopes`). Absent means every
+      // service for an account this install does not hold, and, for one it holds, exactly
+      // what it holds.
       const services = params.services !== undefined ? parseServices(params.services).join(',') : undefined;
 
       // An account this install holds, or held until Google refused its token, is a grant
       // change built the way `scopes` builds one: every service it holds is kept at the
-      // scopes it holds, so reconnecting never narrows it (ADR-207).
+      // scopes it holds, so reconnecting never narrows it (ADR-207). With no services named
+      // it names none, so a reconnect asks for exactly what is held, or, when `access` is
+      // passed, for every held service at that level.
       const held: HeldGrant = email ? await heldGrant(email) : { state: 'none' };
       if (email && held.state === 'unknown') throw unknownGrantRefusal(email, held, 'authenticate');
       if (email && held.state === 'held') {
         const plan = planGrant({
-          held: held.levels, heldScopes: held.scopes, named: (services ?? ALL_SERVICES).split(','),
+          held: held.levels, heldScopes: held.scopes,
+          named: services ? services.split(',') : requestedAccess(params) ? [...held.levels.keys()] : [],
           access: requestedAccess(params), defaultAccess: access,
         });
         const warning = writeAccessWarning(
@@ -539,7 +553,7 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
       // Each install's token is its grant (ADR-207). The request keeps every service this
       // install holds unless the caller says replace, because Google's consent screen
       // shows only what is being added and never what is being lost.
-      const account = (await findRegisteredAccount(email))?.email ?? email;
+      const account = await storedAddress(email);
       const held = await heldGrant(account);
       if (held.state === 'unknown' && !replace) throw unknownGrantRefusal(account, held, 'scopes');
       const resolved = await resolveAccess(params, account);

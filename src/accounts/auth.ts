@@ -1,8 +1,8 @@
 import {
   readCredential, saveCredential, hasCredential, readDisconnectedRecord, removeDisconnectedRecord,
-  describeReadFailure,
+  describeReadFailure, listCredentials,
 } from './credentials.js';
-import { credentialPath } from '../executor/paths.js';
+import { credentialPath, emailToSlug } from '../executor/paths.js';
 import { runOAuthFlow, scopesForServices, ALL_SERVICES } from './oauth.js';
 import type { AccessLevel } from './oauth.js';
 import { levelsFromScopes, storedLevelFor, type GrantPlan, type ServiceLevels } from './grant.js';
@@ -123,6 +123,24 @@ export type HeldGrant =
   | { state: 'unknown'; reason: string }
   | { state: 'none' };
 
+/**
+ * The address this install's credential for `email` is stored under, matched without
+ * regard to case, as mail systems match addresses. Undefined when there is none.
+ * Credential files are named by the address as stored, so a spelling that differs only in
+ * case would otherwise find nothing held.
+ */
+export async function storedCredentialAddress(email: string): Promise<string | undefined> {
+  if (await hasCredential(email)) return email;
+  const wanted = emailToSlug(email).toLowerCase();
+  const slug = (await listCredentials()).find((s) => s.toLowerCase() === wanted);
+  return slug?.replace(/_at_/g, '@').replace(/_dot_/g, '.');
+}
+
+/** The refusal for a grant change on a credential that cannot say what it holds. */
+export function replaceCall(email: string): string {
+  return `manage_accounts {"operation":"scopes","email":"${email}","services":"${ALL_SERVICES}","replace":true}`;
+}
+
 export async function heldGrant(email: string): Promise<HeldGrant> {
   if (await hasCredential(email)) {
     let scopes: string[];
@@ -193,7 +211,16 @@ export async function checkAccountStatus(email: string): Promise<AccountStatus> 
     };
   }
 
-  const cred = await readCredential(email);
+  let cred: Awaited<ReturnType<typeof readCredential>>;
+  try {
+    cred = await readCredential(email);
+  } catch (err) {
+    // The parse error quotes the file, so only the kind of failure is named.
+    throw new Error(
+      `The credential for ${email} could not be read (${describeReadFailure(err)}). ` +
+      `Replace it by naming every service it should hold: ${replaceCall(email)}`,
+    );
+  }
   const hasRefreshToken = Boolean(cred.refresh_token);
   const scopes = cred.scopes ?? [];
 
@@ -248,14 +275,27 @@ async function runOAuth(
         errorType: 'SignedInAsOtherAccount',
         error:
           `The browser signed in as ${result.email}, not ${plannedFor}. The request was built from what this ` +
-          `server holds for ${plannedFor}, so nothing was saved. Run the call again and choose ${plannedFor} in the browser.`,
+          `server holds for ${plannedFor}, so nothing was saved. Run the call again and choose ${plannedFor} in the browser, ` +
+          `or, to connect ${result.email} instead, call manage_accounts {"operation":"authenticate","email":"${result.email}"}.`,
       };
     }
     // Adding an account asks for a fixed set. When the person signs in as an account this
     // install already holds, saving that set would change what it holds without anyone
     // asking: drop a service, or raise a read-only one to full access.
     if (!plannedFor) {
-      const changed = await levelsChanged(result.email, result.scopes);
+      const held = await heldGrant(result.email);
+      if (held.state === 'unknown') {
+        return {
+          status: 'error',
+          account: result.email,
+          errorType: 'HeldGrantUnknown',
+          error:
+            `The browser signed in as ${result.email}, which this server already holds, but ${held.reason}, so ` +
+            `saving the new grant could drop what it holds. Nothing was saved. To replace it, name every service ` +
+            `it should hold: ${replaceCall(result.email)}`,
+        };
+      }
+      const changed = levelsChanged(held, result.scopes);
       if (changed.length > 0) {
         return {
           status: 'error',
@@ -263,7 +303,8 @@ async function runOAuth(
           errorType: 'SignedInAsHeldAccount',
           error:
             `The browser signed in as ${result.email}, which this server already holds. Saving the new grant would ` +
-            `change ${changed.join(', ')} for ${result.email}, so nothing was saved. To change what it holds, call ` +
+            `change ${changed.join(', ')} for ${result.email}, so nothing was saved. To reconnect it as it is, call ` +
+            `manage_accounts {"operation":"authenticate","email":"${result.email}"}; to change what it holds, call ` +
             `manage_accounts {"operation":"scopes","email":"${result.email}","services":"<services>"}.`,
         };
       }
@@ -320,12 +361,11 @@ async function runOAuth(
 }
 
 /**
- * How `granted` would change what this install holds for `email`, one entry per service
- * whose level differs: `drive (dropped)`, `gmail (read-only → full access)`. Empty when
- * the install holds nothing it can compare with.
+ * How `granted` would change what this install holds, one entry per service whose level
+ * differs: `drive (dropped)`, `gmail (read-only → full access)`. Empty when the install
+ * holds nothing to compare with.
  */
-async function levelsChanged(email: string, granted: string[]): Promise<string[]> {
-  const held = await heldGrant(email);
+function levelsChanged(held: HeldGrant, granted: string[]): string[] {
   if (held.state !== 'held') return [];
   const after = levelsFromScopes(granted);
   const words = (level: AccessLevel | undefined) =>
