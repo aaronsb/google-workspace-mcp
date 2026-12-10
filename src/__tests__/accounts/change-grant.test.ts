@@ -144,6 +144,9 @@ describe('changeGrant', () => {
     expect(result.status).toBe('error');
     expect(result.errorType).toBe('SignedInAsOtherAccount');
     expect(result.error).toContain('not a@test.com');
+    // The page opens in the browser window in front; with one account per profile, the
+    // person has to bring the right one forward.
+    expect(result.error).toContain('browser profile signed in as a@test.com');
     expect(mockSave).not.toHaveBeenCalled();
   });
 
