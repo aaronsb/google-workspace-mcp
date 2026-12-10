@@ -366,3 +366,56 @@ describe('formatFileDetail', () => {
     expect(result.refs.fileId).toBe('f-1');
   });
 });
+
+describe('event types in event views', () => {
+  const ooo = {
+    id: 'e1', summary: 'Away', eventType: 'outOfOffice',
+    start: { dateTime: '2027-01-20T09:00:00Z' }, end: { dateTime: '2027-01-20T17:00:00Z' },
+    outOfOfficeProperties: { autoDeclineMode: 'declineAllConflictingInvitations', declineMessage: 'On leave' },
+  };
+
+  it('marks a typed event in a list, and leaves an ordinary one alone', () => {
+    const text = formatEventList({ items: [ooo, { ...ooo, id: 'e2', summary: 'Standup', eventType: 'default' }] }).text;
+    expect(text).toContain('| Away | Out of office');
+    expect(text).toContain('| Standup _(e2)_');
+  });
+
+  it('names a type it does not know by its id', () => {
+    expect(formatEventList({ items: [{ ...ooo, eventType: 'someNewType' }] }).text).toContain('| Away | someNewType');
+  });
+
+  it('shows the type and its properties in detail', () => {
+    const text = formatEventDetail(ooo).text;
+    expect(text).toContain('**Type:** Out of office');
+    expect(text).toContain('**Auto-decline:** declineAllConflictingInvitations');
+    expect(text).toContain('**Decline message:** On leave');
+  });
+
+  it('shows focus time chat status and an office working location', () => {
+    expect(formatEventDetail({ ...ooo, eventType: 'focusTime', outOfOfficeProperties: undefined,
+      focusTimeProperties: { autoDeclineMode: 'declineNone', chatStatus: 'doNotDisturb' } }).text)
+      .toContain('**Chat status:** doNotDisturb');
+    expect(formatEventDetail({ ...ooo, eventType: 'workingLocation', outOfOfficeProperties: undefined,
+      workingLocationProperties: { type: 'officeLocation', officeLocation: { label: 'HQ', deskId: 'd4' } } }).text)
+      .toContain('**Working from:** HQ, deskId d4');
+    expect(formatEventDetail({ ...ooo, eventType: 'workingLocation', outOfOfficeProperties: undefined,
+      workingLocationProperties: { type: 'homeOffice', homeOffice: {} } }).text.split('\n'))
+      .toContain('**Working from:** home');
+    expect(formatEventDetail({ ...ooo, eventType: 'workingLocation', outOfOfficeProperties: undefined,
+      workingLocationProperties: { type: 'customLocation', customLocation: { label: 'Cafe' } } }).text.split('\n'))
+      .toContain('**Working from:** Cafe');
+  });
+
+  it('shows focus time auto-decline, and the occasion of a birthday event', () => {
+    const focus = formatEventDetail({ ...ooo, eventType: 'focusTime', outOfOfficeProperties: undefined,
+      focusTimeProperties: { autoDeclineMode: 'declineOnlyNewConflictingInvitations', declineMessage: 'Heads down' } }).text;
+    expect(focus).toContain('**Auto-decline:** declineOnlyNewConflictingInvitations');
+    expect(focus).toContain('**Decline message:** Heads down');
+    const occasion = (props: Record<string, unknown>) => formatEventDetail({ ...ooo, eventType: 'birthday',
+      outOfOfficeProperties: undefined, birthdayProperties: props }).text.split('\n');
+    expect(occasion({ type: 'anniversary' })).toContain('**Occasion:** anniversary');
+    expect(occasion({ type: 'custom', customTypeName: 'Name day' })).toContain('**Occasion:** Name day');
+    expect(occasion({ type: 'other', customTypeName: 'Stale' })).toContain('**Occasion:** other');
+    expect(occasion({ type: 'birthday' }).some((l) => l.startsWith('**Occasion:**'))).toBe(false);
+  });
+});

@@ -5,17 +5,19 @@
  * - List: default timeMin to today start, include calendarId in output
  * - Agenda: rich helper with day-range params, calendarId per event
  * - Freebusy: custom handler (POST body via --json, not --params)
- * - Create: custom response formatting with event details + --meet flag; colorId, recurrence, timeZone
+ * - Create: custom response formatting with event details + --meet flag; colorId, recurrence, timeZone;
+ *   eventType (out of office, focus time, working location, birthday)
  * - Delete: custom confirmation message
  */
 
 import { createHash } from 'node:crypto';
 
 import { call } from '../../google/client.js';
-import { formatEventList, formatEventDetail } from '../../server/formatting/markdown.js';
+import { formatEventList, formatEventDetail, eventTypeLabel } from '../../server/formatting/markdown.js';
 import { requireString, optionalString } from '../../server/handlers/validate.js';
 import { allDayDate, exclusiveEndDate, allDayRange } from './dates.js';
 import { eventColorId, parseRecurrence, isGiven, validTimeZone } from './event-fields.js';
+import { eventTypeParam, refuseTypedQuickAdd, typedEventFields, typedEventUpdate } from './event-types.js';
 import type { ServicePatch, PatchContext } from '../../factory/types.js';
 import type { HandlerResponse } from '../../server/formatting/markdown.js';
 
@@ -114,6 +116,8 @@ interface AgendaEvent {
   location: string;
   /** RFC 3339 for a timed event; a bare YYYY-MM-DD for an all-day one. */
   start: string;
+  /** Out of office, Focus time and so on; undefined for an ordinary event. */
+  typeLabel?: string;
   end: string;
   allDay: boolean;
 }
@@ -170,7 +174,8 @@ function formatAgenda(events: AgendaEvent[], window: { timeMin: string; timeMax:
     }
     const where = e.location ? ` — ${e.location}` : '';
     const whose = e.calendarName ? ` _(${e.calendarName})_` : '';
-    lines.push(`- **${time(e)}** ${e.summary}${where}${whose}`);
+    const type = e.typeLabel ? ` (${e.typeLabel})` : '';
+    lines.push(`- **${time(e)}** ${e.summary}${type}${where}${whose}`);
   }
 
   return {
@@ -193,7 +198,7 @@ function formatAgenda(events: AgendaEvent[], window: { timeMin: string; timeMax:
  */
 const READ_ONLY_EVENT_FIELDS = [
   'kind', 'etag', 'id', 'htmlLink', 'created', 'updated', 'iCalUID', 'sequence',
-  'creator', 'organizer', 'hangoutLink', 'conferenceData', 'eventType',
+  'creator', 'organizer', 'hangoutLink', 'conferenceData',
 ];
 
 /**
@@ -221,13 +226,25 @@ async function removeMeetLink(
   const preserved: Record<string, unknown> = { ...existing };
   for (const field of READ_ONLY_EVENT_FIELDS) delete preserved[field];
 
+  // eventType is echoed: a full update without it makes the event `default`, and Google refuses
+  // that for a typed event ("outOfOfficeProperties requires an event type of outOfOffice").
+  // A full update sends focusTimeProperties whole, and a chatStatus change names only chatStatus,
+  // so it is laid over the stored object. A working-location change already names every field.
+  const merged: Record<string, unknown> = { ...changes };
+  if (changes.focusTimeProperties && preserved.focusTimeProperties) {
+    merged.focusTimeProperties = {
+      ...(preserved.focusTimeProperties as Record<string, unknown>),
+      ...(changes.focusTimeProperties as Record<string, unknown>),
+    };
+  }
+
   return await call('calendar', 'events.update', {
     calendarId,
     eventId,
     conferenceDataVersion: 1,
     sendUpdates,
     ...preserved,
-    ...changes,
+    ...merged,
   }, { account }) as Record<string, unknown>;
 }
 
@@ -251,6 +268,13 @@ function sendUpdatesParam(params: Record<string, unknown>): SendUpdates {
   return value as SendUpdates;
 }
 
+/** `list` and `agenda` filter on `eventTypes`; `eventType` would be dropped without a word and every type listed. */
+function refuseEventTypeFilter(params: Record<string, unknown>): void {
+  if (params.eventType !== undefined) {
+    throw new Error('To list events of a type, pass eventTypes (for example eventTypes: outOfOffice); eventType is for create');
+  }
+}
+
 export const calendarPatch: ServicePatch = {
   beforeExecute: {
     // Default the range to "from the start of today" when the caller gave none.
@@ -259,11 +283,16 @@ export const calendarPatch: ServicePatch = {
     //   const i = args.indexOf('--params'); JSON.parse(args[i + 1]) …
     // — surgery on a command line, only because the seam WAS a command line.
     // The hook now receives the params themselves (ADR-103).
-    list: async (params) => {
+    list: async (params, ctx) => {
+      refuseEventTypeFilter(ctx.params);
       if (params.timeMin) return params;
       const now = new Date();
       const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
       return { ...params, timeMin: todayStart };
+    },
+    quickAdd: async (params, ctx) => {
+      refuseTypedQuickAdd(ctx.params);
+      return params;
     },
   },
 
@@ -290,6 +319,7 @@ export const calendarPatch: ServicePatch = {
      *     silently lose the tail. Ask for the whole window we were asked for.
      */
     agenda: async (params, account): Promise<HandlerResponse> => {
+      refuseEventTypeFilter(params);
       const window = agendaWindow(params);
 
       const calList = await call('calendar', 'calendarList.list', {}, { account }) as Record<string, unknown>;
@@ -321,6 +351,7 @@ export const calendarPatch: ServicePatch = {
             timeMax: window.timeMax,
             singleEvents: true,          // expand recurrences into instances
             orderBy: 'startTime',
+            ...(isGiven(params.eventTypes) ? { eventTypes: String(params.eventTypes) } : {}),
           }, { account }) as Record<string, unknown>;
 
           return ((res.items ?? []) as Array<Record<string, unknown>>).map((e): AgendaEvent => {
@@ -336,6 +367,7 @@ export const calendarPatch: ServicePatch = {
               start: String(start?.dateTime ?? start?.date ?? ''),
               end: String(end?.dateTime ?? end?.date ?? ''),
               allDay,
+              typeLabel: eventTypeLabel(e),
             };
           });
         } catch (err) {
@@ -385,7 +417,9 @@ export const calendarPatch: ServicePatch = {
     create: async (params, account): Promise<HandlerResponse> => {
       const summary = requireString(params, 'summary');
       const start = requireString(params, 'start');
-      const allDay = params.allDay === true;
+      const eventType = eventTypeParam(params);
+      // A birthday is always one whole day; Google refuses one with a time.
+      const allDay = params.allDay === true || eventType === 'birthday';
       // `end` is optional ONLY for all-day events (defaults to the start date).
       // A timed event without an end has no duration — reject it explicitly.
       const end = optionalString(params, 'end');
@@ -429,6 +463,7 @@ export const calendarPatch: ServicePatch = {
           .split(',').map((e) => e.trim()).filter(Boolean)
           .map((email) => ({ email }));
       }
+      Object.assign(body, typedEventFields(eventType, params, allDay ? allDayDate(start) : start));
 
       if (params.meet) {
         // Ask Google to mint a Meet link. `requestId` is an IDEMPOTENCY KEY: reuse
@@ -450,18 +485,21 @@ export const calendarPatch: ServicePatch = {
       const data = await call('calendar', 'events.insert', body, { account }) as Record<string, unknown>;
       const meetLink = params.meet ? ' (with Google Meet)' : '';
       const allDayMarker = allDay ? ' (all day)' : '';
+      const typeLabel = eventTypeLabel({ eventType });
       const when = allDay ? allDayRange(start, end) : `${start} – ${end}`;
       return {
         text: `Event created: **${summary}**${meetLink}${allDayMarker}\n\n` +
           `**When:** ${when}\n` +
+          (typeLabel ? `**Type:** ${typeLabel}\n` : '') +
           (params.location ? `**Where:** ${params.location}\n` : '') +
-          (recurrence ? `**Repeats:** ${recurrence.join('; ')}\n` : '') +
+          (body.recurrence ? `**Repeats:** ${(body.recurrence as string[]).join('; ')}\n` : '') +
           (colorId ? `**Colour:** ${colorId}\n` : '') +
           `**Calendar:** ${calendarId}\n` +
           `**Event ID:** ${data.id ?? 'unknown'}`,
         refs: {
           id: data.id, eventId: data.id, calendarId, summary, start, end, allDay,
-          ...(recurrence ? { recurrence } : {}), ...(colorId ? { colorId } : {}),
+          ...(eventType !== 'default' ? { eventType } : {}),
+          ...(body.recurrence ? { recurrence: body.recurrence } : {}), ...(colorId ? { colorId } : {}),
         },
       };
     },
@@ -494,6 +532,7 @@ export const calendarPatch: ServicePatch = {
       const recurrence = isGiven(params.recurrence) ? parseRecurrence(params.recurrence) : undefined;
       if (recurrence) body.recurrence = recurrence;
       const timeZone = isGiven(params.timeZone) ? validTimeZone(params.timeZone) : undefined;
+      Object.assign(body, typedEventUpdate(params));
 
       // All-day updates map start/end to `date` (YYYY-MM-DD); timed ones to
       // `dateTime` (RFC 3339).
@@ -650,7 +689,7 @@ export const calendarPatch: ServicePatch = {
           throw new Error('timeZone has nothing to change on an all-day event; all-day events carry no time zone');
         }
         throw new Error(
-          'update requires at least one field to change: summary, start, end, description, location, attendees, meet, colorId, recurrence, or timeZone',
+          'update requires at least one field to change: summary, start, end, description, location, attendees, meet, colorId, recurrence, timeZone, chatStatus, or the working location fields',
         );
       }
 

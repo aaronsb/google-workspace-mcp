@@ -322,6 +322,52 @@ export function formatEmailDetail(
 
 // --- Calendar formatting ---
 
+/** Calendar event types other than `default`, as a person would name them. */
+const EVENT_TYPE_LABELS: Record<string, string> = {
+  outOfOffice: 'Out of office',
+  focusTime: 'Focus time',
+  workingLocation: 'Working location',
+  birthday: 'Birthday',
+  fromGmail: 'From Gmail',
+};
+
+/** How an event's type reads in a list or detail view; undefined for an ordinary event. */
+export function eventTypeLabel(event: Record<string, unknown>): string | undefined {
+  const type = event.eventType;
+  if (typeof type !== 'string' || type === 'default') return undefined;
+  return EVENT_TYPE_LABELS[type] ?? type;
+}
+
+/** The detail lines for a typed event's properties, as Google returned them. */
+export function eventTypeDetails(event: Record<string, unknown>): string[] {
+  const lines: string[] = [];
+  const props = (event.outOfOfficeProperties ?? event.focusTimeProperties) as Record<string, unknown> | undefined;
+  if (props?.autoDeclineMode) lines.push(`**Auto-decline:** ${props.autoDeclineMode}`);
+  if (props?.declineMessage) lines.push(`**Decline message:** ${props.declineMessage}`);
+  const chatStatus = (event.focusTimeProperties as Record<string, unknown> | undefined)?.chatStatus;
+  if (chatStatus) lines.push(`**Chat status:** ${chatStatus}`);
+
+  // A birthday event can also be an anniversary or another occasion from Contacts.
+  const bp = event.birthdayProperties as Record<string, unknown> | undefined;
+  if (bp?.type && bp.type !== 'birthday') lines.push(`**Occasion:** ${bp.type === 'custom' && bp.customTypeName ? bp.customTypeName : bp.type}`);
+
+  const wl = event.workingLocationProperties as Record<string, unknown> | undefined;
+  if (wl?.type) {
+    const where = wl.type === 'homeOffice' ? 'home'
+      : wl.type === 'customLocation' ? describeLocation(wl.customLocation, [])
+      : wl.type === 'officeLocation' ? describeLocation(wl.officeLocation, ['buildingId', 'floorId', 'floorSectionId', 'deskId'])
+      : String(wl.type);
+    lines.push(`**Working from:** ${where || String(wl.type)}`);
+  }
+  return lines;
+}
+
+function describeLocation(raw: unknown, fields: string[]): string {
+  const loc = (raw ?? {}) as Record<string, unknown>;
+  const parts = [loc.label, ...fields.map((f) => (loc[f] ? `${f} ${loc[f]}` : undefined))].filter(Boolean);
+  return parts.join(', ');
+}
+
 export function formatEventList(data: unknown): HandlerResponse {
   const raw = data as Record<string, unknown>;
   const items = (raw?.items ?? []) as Record<string, unknown>[];
@@ -342,7 +388,9 @@ export function formatEventList(data: unknown): HandlerResponse {
     const attendeeCount = Array.isArray(event.attendees) ? event.attendees.length : 0;
     const attendees = attendeeCount > 0 ? ` | ${attendeeCount} attendee${attendeeCount > 1 ? 's' : ''}` : '';
     const marker = eventMarker(start);
-    return `${marker} ${timeRange} | ${summary}${location}${attendees} _(${id})_`;
+    const typeLabel = eventTypeLabel(event);
+    const type = typeLabel ? ` | ${typeLabel}` : '';
+    return `${marker} ${timeRange} | ${summary}${type}${location}${attendees} _(${id})_`;
   });
 
   const text = `## Events (${items.length})\n\n${lines.join('\n')}`;
@@ -379,6 +427,8 @@ export function formatEventDetail(data: unknown): HandlerResponse {
     `**When:** ${isAllDay(event.start) ? formatAllDayRange(start, end) : formatTimeRange(start, end)}`,
   ];
 
+  const typeLabel = eventTypeLabel(event);
+  if (typeLabel) parts.push(`**Type:** ${typeLabel}`, ...eventTypeDetails(event));
   if (location) parts.push(`**Where:** ${location}`);
   if (organizer) parts.push(`**Organizer:** ${organizer}`);
   if (meetLink) parts.push(`**Meet:** ${meetLink}`);
