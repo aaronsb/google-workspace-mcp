@@ -79,6 +79,19 @@ describe('checkAccountStatus — access level', () => {
     const status = await checkAccountStatus('a@test.com');
     expect(status.scopes).toEqual(['https://www.googleapis.com/auth/gmail.readonly']);
     expect(status.scopeCount).toBe(1);
+    // …and the level follows the grant, not the level asked for.
+    expect(status.levels).toEqual({ gmail: 'read' });
+  });
+
+  it('reads the level of each service from the granted scopes', async () => {
+    mockRead.mockResolvedValue({
+      ...base,
+      scopes: ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/documents'],
+      access: 'read',
+    });
+
+    const status = await checkAccountStatus('a@test.com');
+    expect(status.levels).toEqual({ gmail: 'read', docs: 'readwrite' });
   });
 
   it('defaults to full access for an account with no credential at all', async () => {

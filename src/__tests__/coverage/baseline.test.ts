@@ -16,10 +16,14 @@
  * something else — so these tests assert on the two properties that were violated:
  * a perfectly-covered op is recorded covered, and the artifact agrees with its report.
  */
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
-import { generateBaseline } from '../../coverage/baseline.js';
-import type { CoverageReport, DiscoveredSurface, ServiceCoverage } from '../../coverage/types.js';
+import { generateBaseline, writeBaseline } from '../../coverage/baseline.js';
+import type { CoverageBaseline, CoverageReport, DiscoveredSurface, ServiceCoverage } from '../../coverage/types.js';
 
 /** A service with two covered ops: one with a param gap, one perfectly covered. */
 function surface(): DiscoveredSurface {
@@ -127,5 +131,35 @@ describe('generateBaseline', () => {
 
     expect(op.status).toBe('excluded');
     expect(op.reason).toBe('not useful to an agent');
+  });
+});
+
+// Google's Discovery documents return keys in no fixed order, so a baseline written in
+// input order reordered itself on every regeneration and buried the real change (#256).
+describe('writeBaseline', () => {
+  it('writes services, operations and params in sorted order, whatever the input order', () => {
+    const baseline: CoverageBaseline = {
+      apiSurface: 'google-discovery (docs/v1, drive/v3)',
+      generatedAt: '2026-12-10T00:00:00.000Z',
+      services: {
+        drive: { operations: {
+          'files.list': { status: 'covered', params: { spaces: 'gap', corpora: 'covered' } },
+          'about.get': { status: 'gap' },
+        } },
+        docs: { operations: { 'documents.get': { status: 'covered' } } },
+      },
+    };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'baseline-'));
+    try {
+      const written = JSON.parse(fs.readFileSync(writeBaseline(baseline, path.join(dir, 'b.json')), 'utf-8'));
+      expect(Object.keys(written.services)).toEqual(['docs', 'drive']);
+      expect(Object.keys(written.services.drive.operations)).toEqual(['about.get', 'files.list']);
+      expect(Object.keys(written.services.drive.operations['files.list'].params)).toEqual(['corpora', 'spaces']);
+      // An entry keeps its field order, status first, so the file still reads naturally.
+      expect(Object.keys(written.services.drive.operations['files.list'])).toEqual(['status', 'params']);
+      expect(written).toEqual(baseline);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

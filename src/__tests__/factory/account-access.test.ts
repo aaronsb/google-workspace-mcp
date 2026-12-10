@@ -8,7 +8,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const readCredential = vi.hoisted(() => vi.fn());
-vi.mock('../../accounts/credentials.js', () => ({ readCredential }));
+vi.mock('../../accounts/credentials.js', async (importOriginal) => ({
+  describeReadFailure: (await importOriginal<typeof import('../../accounts/credentials.js')>()).describeReadFailure,
+  readCredential,
+}));
 vi.mock('../../google/client.js');
 
 const { configurePolicies, evaluatePolicies, accountAccess } = await import('../../factory/safety.js');

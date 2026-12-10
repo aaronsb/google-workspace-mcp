@@ -35,7 +35,7 @@ export interface ListedAccount extends Account {
    * The access level the account had, when Google refused its token and the server kept
    * only that record (ADR-205). Absent for an account with a credential.
    */
-  disconnected?: { access: AccessLevel };
+  disconnected?: { access: AccessLevel; scopes: string[] };
 }
 
 export async function listAccounts(): Promise<ListedAccount[]> {
@@ -48,7 +48,7 @@ export async function listAccounts(): Promise<ListedAccount[]> {
       return {
         ...account,
         hasCredential: false,
-        ...(record ? { disconnected: { access: record.access } } : {}),
+        ...(record ? { disconnected: { access: record.access, scopes: record.scopes } } : {}),
       };
     }),
   );

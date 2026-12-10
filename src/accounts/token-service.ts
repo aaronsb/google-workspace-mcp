@@ -1,6 +1,7 @@
 import { readCredential, replaceCredentialWithDisconnectedRecord, type AuthorizedUserCredential } from './credentials.js';
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const REFRESH_TIMEOUT_MS = 30_000; // a stalled token endpoint must not hang every tool call
 const EXPIRY_BUFFER = 60_000; // refresh 1 minute before expiry
 
 interface CachedToken {
@@ -75,16 +76,28 @@ async function refreshAccessToken(email: string): Promise<string> {
   const generation = generations.get(email) ?? 0;
   const credential = await readStoredCredential(email);
 
-  const response = await fetch(GOOGLE_TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: credential.client_id,
-      client_secret: credential.client_secret,
-      refresh_token: credential.refresh_token,
-      grant_type: 'refresh_token',
-    }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: credential.client_id,
+        client_secret: credential.client_secret,
+        refresh_token: credential.refresh_token,
+        grant_type: 'refresh_token',
+      }),
+      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new TokenRefreshError(
+        `Token refresh for ${email} timed out after ${REFRESH_TIMEOUT_MS / 1000}s; try again.`,
+        email,
+      );
+    }
+    throw err;
+  }
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as Record<string, unknown>;

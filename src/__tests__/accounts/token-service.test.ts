@@ -178,3 +178,33 @@ describe('token-service', () => {
     });
   });
 });
+
+describe('token refresh timeout', () => {
+  it('fails instead of hanging when the token endpoint stalls', async () => {
+    mockReadCredential.mockResolvedValue(TEST_CREDENTIAL);
+    _clearCache();
+    // Stands in for a 30s timeout that has already elapsed.
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(
+      AbortSignal.abort(new DOMException('timed out', 'TimeoutError')),
+    );
+    // A stalled server: never answers, only gives up when the caller aborts.
+    mockFetch.mockImplementation(((_url: unknown, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        if (init?.signal?.aborted) reject(init.signal.reason);
+      })) as typeof fetch);
+
+    try {
+      const guard = new Promise((resolve) => setTimeout(() => resolve('hung'), 2000));
+      const outcome = await Promise.race([
+        getAccessToken('stalled@example.com').catch((e) => e),
+        guard,
+      ]);
+
+      expect(outcome).toBeInstanceOf(TokenRefreshError);
+      expect((outcome as Error).message).toContain('timed out');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
