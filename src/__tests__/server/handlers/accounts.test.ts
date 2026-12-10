@@ -10,7 +10,15 @@ vi.mock('../../../server/account-disconnect.js');
 // The planner's own behaviour is tested against the real scope maps in grant.test.ts.
 // Here it is a stand-in, so these tests see what the handler passes in and what it says
 // about the plan it gets back.
-vi.mock('../../../accounts/grant.js');
+//
+// Granted scopes are spelled `service:level` here, which the stand-in levelsFromScopes
+// reads, so a test can say what Google granted. A real scope URL reads as nothing.
+vi.mock('../../../accounts/grant.js', () => ({
+  planGrant: vi.fn(),
+  levelsFromScopes: (scopes: string[]) => new Map(
+    scopes.filter(s => /^[a-z]+:(read|readwrite)$/.test(s)).map(s => s.split(':') as [string, string]),
+  ),
+}));
 // Mocked so the confirmation gate can be exercised in BOTH directions. Every real
 // service has a read-only scope today, so nothing produces stillAllowWrites on its own —
 // the gate exists for the service that does not, and that is what is simulated here.
@@ -22,7 +30,7 @@ vi.mock('../../../accounts/oauth.js', () => ({
 
 import { listAccounts, authenticateAndAddAccount } from '../../../accounts/registry.js';
 import { disconnectAccount } from '../../../server/account-disconnect.js';
-import { changeGrant, checkAccountStatus, heldLevels } from '../../../accounts/auth.js';
+import { changeGrant, checkAccountStatus, heldGrant } from '../../../accounts/auth.js';
 import { planGrant, type GrantPlan } from '../../../accounts/grant.js';
 import { getAccessToken, invalidateToken } from '../../../accounts/token-service.js';
 import { scopesForServices } from '../../../accounts/oauth.js';
@@ -31,7 +39,23 @@ const mockListAccounts = listAccounts as MockedFunction<typeof listAccounts>;
 const mockDisconnect = disconnectAccount as MockedFunction<typeof disconnectAccount>;
 const mockCheckStatus = checkAccountStatus as MockedFunction<typeof checkAccountStatus>;
 const mockChangeGrant = changeGrant as MockedFunction<typeof changeGrant>;
-const mockHeld = heldLevels as MockedFunction<typeof heldLevels>;
+const mockHeld = heldGrant as MockedFunction<typeof heldGrant>;
+
+/** What heldGrant reports for an install that holds these levels. */
+function holds(levels: Record<string, 'read' | 'readwrite'>) {
+  mockHeld.mockResolvedValue({
+    state: 'held', from: 'credential', levels: new Map(Object.entries(levels)),
+    scopes: Object.entries(levels).map(([service, level]) => `${service}:${level}`),
+  });
+}
+
+/** changeGrant succeeds for a@test.com and Google grants exactly these levels. */
+function grants(levels: Record<string, 'read' | 'readwrite'>) {
+  mockChangeGrant.mockResolvedValue({
+    status: 'success', account: 'a@test.com',
+    scopes: Object.entries(levels).map(([service, level]) => `${service}:${level}`),
+  });
+}
 const mockPlan = planGrant as MockedFunction<typeof planGrant>;
 
 /** A plan the stand-in planner returns. */
@@ -58,7 +82,7 @@ describe('handleAccounts', () => {
     // Default: everything can be read-only, so the gate stays out of the way.
     mockScopes.mockReturnValue({ scopes: [], stillAllowWrites: [] });
     // Default: the install holds no token for the account.
-    mockHeld.mockResolvedValue(new Map());
+    mockHeld.mockResolvedValue({ state: 'none' });
   });
 
   describe('list', () => {
@@ -347,10 +371,10 @@ describe('handleAccounts', () => {
     it('changes the grant of an account this install holds the way scopes does, keeping what it holds', async () => {
       // Reconnecting a held account with `services` used to replace its token with just
       // those services (ADR-207).
-      mockHeld.mockResolvedValue(new Map([['drive', 'read']]));
+      holds({ drive: 'read' });
       const p = plan({ levels: { gmail: 'readwrite', drive: 'read' }, added: ['gmail'], kept: ['drive'] });
       mockPlan.mockReturnValue(p);
-      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
+      grants({ gmail: 'readwrite', drive: 'read' });
 
       const result = await handleAccounts({ operation: 'authenticate', email: 'a@test.com', services: 'gmail' });
 
@@ -361,7 +385,6 @@ describe('handleAccounts', () => {
     });
 
     it('adds an account this install does not hold, as before', async () => {
-      mockHeld.mockResolvedValue(new Map());
       await handleAccounts({ operation: 'authenticate', email: 'new@test.com' });
       expect(mockAuthAdd).toHaveBeenCalled();
       expect(mockChangeGrant).not.toHaveBeenCalled();
@@ -448,10 +471,10 @@ describe('handleAccounts', () => {
 
     it('keeps the services the install holds when the caller names one (#208)', async () => {
       const held = () => new Map<string, 'read' | 'readwrite'>([['gmail', 'readwrite'], ['drive', 'readwrite'], ['calendar', 'readwrite']]);
-      mockHeld.mockResolvedValue(held());
+      holds({ gmail: 'readwrite', drive: 'readwrite', calendar: 'readwrite' });
       const p = plan({ levels: { gmail: 'readwrite', drive: 'readwrite', calendar: 'readwrite' }, kept: ['drive', 'calendar'] });
       mockPlan.mockReturnValue(p);
-      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
+      grants({ gmail: 'readwrite', drive: 'readwrite', calendar: 'readwrite' });
 
       const result = await handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail' });
 
@@ -465,9 +488,9 @@ describe('handleAccounts', () => {
     });
 
     it('passes replace through and names what the install loses', async () => {
-      mockHeld.mockResolvedValue(new Map([['gmail', 'readwrite'], ['drive', 'readwrite']]));
+      holds({ gmail: 'readwrite', drive: 'readwrite' });
       mockPlan.mockReturnValue(plan({ levels: { gmail: 'readwrite' }, removed: ['drive'] }));
-      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
+      grants({ gmail: 'readwrite' });
 
       const result = await handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail', replace: true });
 
@@ -479,7 +502,7 @@ describe('handleAccounts', () => {
 
     it('passes a requested level through to the planner', async () => {
       mockPlan.mockReturnValue(plan({ levels: { gmail: 'read', drive: 'read' } }));
-      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
+      grants({ gmail: 'readwrite' });
 
       await handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail,drive', access: 'read' });
 
@@ -489,7 +512,7 @@ describe('handleAccounts', () => {
     it('refuses to keep services it cannot see, for a credential that records none', async () => {
       // A credential written before ADR-201 records no scopes. Building a plan from an
       // empty held set would narrow it to the named services without saying so.
-      mockHeld.mockResolvedValue(undefined);
+      mockHeld.mockResolvedValue({ state: 'unknown', reason: 'its credential does not record which services it holds' });
 
       await expect(handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail' }))
         .rejects.toThrow(/does not record which services it holds.*replace: true/s);
@@ -497,14 +520,16 @@ describe('handleAccounts', () => {
     });
 
     it('goes ahead for such a credential when the caller names the whole set with replace', async () => {
-      mockHeld.mockResolvedValue(undefined);
+      mockHeld.mockResolvedValue({ state: 'unknown', reason: 'its credential does not record which services it holds' });
       mockPlan.mockReturnValue(plan({ levels: { gmail: 'readwrite' } }));
-      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
+      grants({ gmail: 'readwrite' });
 
-      await handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail', replace: true });
+      const result = await handleAccounts({ operation: 'scopes', email: 'a@test.com', services: 'gmail', replace: true });
 
       expect(mockPlan).toHaveBeenCalledWith(expect.objectContaining({ held: new Map(), replace: true }));
       expect(mockChangeGrant).toHaveBeenCalled();
+      // Nothing can be listed as removed, so the response says what it cannot know.
+      expect(result.text).toContain('What this install held before is unknown');
     });
 
     it('rejects a replace value that is not a boolean', async () => {
@@ -531,7 +556,7 @@ describe('handleAccounts', () => {
 
     it('proceeds once the caller confirms, and says what was granted', async () => {
       mockPlan.mockReturnValue(plan({ levels: { gmail: 'read', meet: 'read' }, stillAllowWrites: ['meet'] }));
-      mockChangeGrant.mockResolvedValue({ status: 'success', account: 'a@test.com' });
+      grants({ gmail: 'readwrite' });
 
       const result = await handleAccounts({
         operation: 'scopes', email: 'a@test.com', services: 'gmail,meet',

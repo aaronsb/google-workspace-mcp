@@ -1,5 +1,6 @@
 import {
   readCredential, saveCredential, hasCredential, readDisconnectedRecord, removeDisconnectedRecord,
+  describeReadFailure,
 } from './credentials.js';
 import { credentialPath } from '../executor/paths.js';
 import { runOAuthFlow, scopesForServices, ALL_SERVICES } from './oauth.js';
@@ -15,6 +16,8 @@ export interface AuthResult {
   errorType?: string;
   /** What the account was authorized for. */
   access?: AccessLevel;
+  /** The scopes Google granted, which can be fewer than were asked for. */
+  scopes?: string[];
   /**
    * Services asked for as read-only that can still write, because Google offers no
    * read-only scope for them. Non-empty means this account got more access than was
@@ -103,15 +106,39 @@ export async function changeGrant(
 }
 
 /**
- * The level each service is held at by this install's token for an account, read from the
- * scopes Google granted. Empty when the install holds no token for it. Undefined when the
- * credential records no scopes (written before ADR-201 added them), so what it holds is
- * unknown and a change cannot promise to keep it.
+ * What this install holds for an account, which a grant change builds on (ADR-207).
+ *
+ * - `held`: the scopes Google granted, from the credential, or, when Google refused the
+ *   credential's token, from the record kept in its place. A reconnect after a refusal
+ *   asks again for what was held, service by service.
+ * - `unknown`: a credential exists but cannot say what it holds, because it cannot be
+ *   read or records no scopes (written before ADR-201 added them). A change cannot
+ *   promise to keep what it cannot see.
+ * - `none`: the install holds nothing for the account.
+ *
+ * `email` must be spelled as the account is stored; credential files are named by it.
  */
-export async function heldLevels(email: string): Promise<ServiceLevels | undefined> {
-  if (!await hasCredential(email)) return new Map();
-  const scopes = (await readCredential(email)).scopes ?? [];
-  return scopes.length > 0 ? levelsFromScopes(scopes) : undefined;
+export type HeldGrant =
+  | { state: 'held'; scopes: string[]; levels: ServiceLevels; from: 'credential' | 'disconnected' }
+  | { state: 'unknown'; reason: string }
+  | { state: 'none' };
+
+export async function heldGrant(email: string): Promise<HeldGrant> {
+  if (await hasCredential(email)) {
+    let scopes: string[];
+    try {
+      scopes = (await readCredential(email)).scopes ?? [];
+    } catch (err) {
+      return { state: 'unknown', reason: `its credential could not be read (${describeReadFailure(err)})` };
+    }
+    if (scopes.length === 0) return { state: 'unknown', reason: 'its credential does not record which services it holds' };
+    return { state: 'held', scopes, levels: levelsFromScopes(scopes), from: 'credential' };
+  }
+  const record = await readDisconnectedRecord(email);
+  if (record && record.scopes.length > 0) {
+    return { state: 'held', scopes: record.scopes, levels: levelsFromScopes(record.scopes), from: 'disconnected' };
+  }
+  return { state: 'none' };
 }
 
 /**
@@ -206,23 +233,38 @@ async function runOAuth(
   try {
     const result = await runOAuthFlow(clientId, clientSecret, scopes);
 
-    // Which account is authorized is decided in the browser. When the person signs in as
-    // an account this install already holds, other than the one the request was built
-    // for, the request never accounted for what that account holds, and saving the new
-    // token could drop services from it. The new token is discarded, not revoked: a
-    // revoke would end the stored token, and every other install's, along with it.
-    if (result.email.toLowerCase() !== plannedFor?.toLowerCase()) {
-      const lost = await servicesLost(result.email, result.scopes);
-      if (lost.length > 0) {
+    // Which account is authorized is decided in the browser, so the token may be for an
+    // account other than the one the request was built for. A rejected token is
+    // discarded, not revoked: a revoke would end the stored token, and every other
+    // install's, along with it.
+    //
+    // A grant change was planned from what this install holds for one account, so a
+    // token for any other account is wrong for it: it would hand that account services
+    // nobody asked for it to have, or drop some it holds.
+    if (plannedFor && result.email.toLowerCase() !== plannedFor.toLowerCase()) {
+      return {
+        status: 'error',
+        account: result.email,
+        errorType: 'SignedInAsOtherAccount',
+        error:
+          `The browser signed in as ${result.email}, not ${plannedFor}. The request was built from what this ` +
+          `server holds for ${plannedFor}, so nothing was saved. Run the call again and choose ${plannedFor} in the browser.`,
+      };
+    }
+    // Adding an account asks for a fixed set. When the person signs in as an account this
+    // install already holds, saving that set would change what it holds without anyone
+    // asking: drop a service, or raise a read-only one to full access.
+    if (!plannedFor) {
+      const changed = await levelsChanged(result.email, result.scopes);
+      if (changed.length > 0) {
         return {
           status: 'error',
           account: result.email,
           errorType: 'SignedInAsHeldAccount',
           error:
-            `The browser signed in as ${result.email}, which this server already holds` +
-            (plannedFor ? `, not ${plannedFor}` : '') +
-            `. Saving the new grant would drop or lower ${lost.join(', ')} for ${result.email}, so nothing was changed. ` +
-            `To change ${result.email}, call manage_accounts {"operation":"scopes","email":"${result.email}","services":"<services>"}.`,
+            `The browser signed in as ${result.email}, which this server already holds. Saving the new grant would ` +
+            `change ${changed.join(', ')} for ${result.email}, so nothing was saved. To change what it holds, call ` +
+            `manage_accounts {"operation":"scopes","email":"${result.email}","services":"<services>"}.`,
         };
       }
     }
@@ -266,6 +308,7 @@ async function runOAuth(
       status: 'success',
       account: result.email,
       credentialPath: credentialPath(result.email),
+      scopes: result.scopes,
     };
   } catch (err) {
     return {
@@ -277,21 +320,20 @@ async function runOAuth(
 }
 
 /**
- * Services the stored credential for `email` holds that `granted` would drop or lower from
- * full access to read-only. Empty when the install holds no credential for it, or when
- * the credential records no scopes to compare with.
+ * How `granted` would change what this install holds for `email`, one entry per service
+ * whose level differs: `drive (dropped)`, `gmail (read-only → full access)`. Empty when
+ * the install holds nothing it can compare with.
  */
-async function servicesLost(email: string, granted: string[]): Promise<string[]> {
-  if (!await hasCredential(email)) return [];
-  let stored: string[];
-  try {
-    stored = (await readCredential(email)).scopes ?? [];
-  } catch {
-    return [];
-  }
-  const before = levelsFromScopes(stored);
+async function levelsChanged(email: string, granted: string[]): Promise<string[]> {
+  const held = await heldGrant(email);
+  if (held.state !== 'held') return [];
   const after = levelsFromScopes(granted);
-  return [...before]
-    .filter(([service, level]) => !after.has(service) || (level === 'readwrite' && after.get(service) === 'read'))
-    .map(([service]) => service);
+  const words = (level: AccessLevel | undefined) =>
+    level === 'readwrite' ? 'full access' : level === 'read' ? 'read-only' : 'not held';
+  const services = new Set([...held.levels.keys(), ...after.keys()]);
+  return [...services]
+    .filter((service) => held.levels.get(service) !== after.get(service))
+    .map((service) => after.has(service)
+      ? `${service} (${words(held.levels.get(service))} → ${words(after.get(service))})`
+      : `${service} (dropped)`);
 }

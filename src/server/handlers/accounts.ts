@@ -1,6 +1,6 @@
-import { listAccounts, authenticateAndAddAccount, type ListedAccount } from '../../accounts/registry.js';
-import { changeGrant, checkAccountStatus, heldLevels, storedAccess, type AccountStatus } from '../../accounts/auth.js';
-import { planGrant, type GrantPlan } from '../../accounts/grant.js';
+import { listAccounts, authenticateAndAddAccount, findRegisteredAccount, type ListedAccount } from '../../accounts/registry.js';
+import { changeGrant, checkAccountStatus, heldGrant, storedAccess, type AccountStatus, type AuthResult, type HeldGrant } from '../../accounts/auth.js';
+import { levelsFromScopes, planGrant, type GrantPlan, type ServiceLevels } from '../../accounts/grant.js';
 import { scopesForServices, ALL_SERVICES, GOOGLE_PERMISSIONS_URL, type AccessLevel } from '../../accounts/oauth.js';
 import { getAccessToken, invalidateToken } from '../../accounts/token-service.js';
 import { disconnectAccount, type DisconnectResult } from '../account-disconnect.js';
@@ -14,6 +14,15 @@ import type { HandlerResponse } from '../handler.js';
 /** 'read-only' or 'full access', as said to a person. */
 function accessWords(access: AccessLevel): string {
   return access === 'read' ? 'read-only' : 'full access';
+}
+
+/**
+ * What an account held before Google refused its token: each service at its level when
+ * the record lists the scopes, else the single level it was authorized at.
+ */
+function describeHad(had: { access: AccessLevel; scopes: string[] }): string {
+  const levels = levelsFromScopes(had.scopes);
+  return levels.size > 0 ? describeLevels(levels) : accessWords(had.access);
 }
 
 /** The call that reconnects an account at the level it had. */
@@ -30,7 +39,7 @@ function formatAccountList(accounts: ListedAccount[]): { text: string; refs: Rec
     const desc = a.description ? ` — ${a.description}` : '';
     let auth = '';
     if (a.disconnected) {
-      auth = ` — needs re-authentication: Google refused its token (it had ${accessWords(a.disconnected.access)}); ` +
+      auth = ` — needs re-authentication: Google refused its token (it had ${describeHad(a.disconnected)}); ` +
         `reconnect with ${reauthenticateCall(a.email)}`;
     } else if (!a.hasCredential) {
       auth = ' — not authenticated; reconnect with manage_accounts authenticate';
@@ -54,11 +63,7 @@ function formatStatus(status: AccountStatus): { text: string; refs: Record<strin
   // What it had is still worth saying: re-authenticating asks for it again.
   if (!status.hasCredential && status.disconnected) {
     const had = status.disconnected;
-    const level = had.access === 'read'
-      ? (had.stillAllowWrites.length
-        ? `read-only, except ${had.stillAllowWrites.join(', ')}, which had no read-only option`
-        : 'read-only')
-      : 'full access';
+    const level = describeHad(had);
     const scopeList = had.scopes.length > 0
       ? had.scopes.map(s => `- ${s.replace('https://www.googleapis.com/auth/', '')}`).join('\n')
       : '(none recorded)';
@@ -214,13 +219,17 @@ function parseServices(raw: unknown): string[] {
   return names;
 }
 
-/** `gmail (full access), drive (read-only)`: what a plan leaves the install holding. */
-function describeLevels(plan: GrantPlan): string {
-  return [...plan.levels].map(([service, level]) => `${service} (${accessWords(level)})`).join(', ');
+/** `gmail (full access), drive (read-only)`. */
+function describeLevels(levels: ServiceLevels): string {
+  return [...levels].map(([service, level]) => `${service} (${accessWords(level)})`).join(', ');
 }
 
-/** The lines a grant change adds to its response: what it added, kept, changed and dropped. */
-function describeChange(plan: GrantPlan): string {
+/**
+ * The lines a grant change adds to its response: what it added, kept, changed and dropped,
+ * and anything planned that Google did not grant, because the person unticked it on the
+ * consent screen.
+ */
+function describeChange(plan: GrantPlan, granted: ServiceLevels, heldUnknown: boolean): string {
   const lines: string[] = [];
   if (plan.added.length) lines.push(`- Added: ${plan.added.join(', ')}`);
   if (plan.levelChanged.length) {
@@ -230,7 +239,56 @@ function describeChange(plan: GrantPlan): string {
   if (plan.removed.length) {
     lines.push(`- Removed (replace): ${plan.removed.join(', ')}. Google's consent screen does not show removals; tell the person these services no longer work on this install.`);
   }
+  if (heldUnknown) {
+    lines.push(`- What this install held before is unknown, because its credential did not record it. Any service not listed above no longer works on this install.`);
+  }
+  const notGranted = notGrantedAsPlanned(plan, granted);
+  if (notGranted.length) {
+    lines.push(`- Not granted as asked: ${notGranted.join(', ')}. The person unticked it on the consent screen; it works only as listed above.`);
+  }
   return lines.length ? `\n\n${lines.join('\n')}` : '';
+}
+
+/** Planned services Google granted at a lower level than planned, or not at all. */
+function notGrantedAsPlanned(plan: GrantPlan, granted: ServiceLevels): string[] {
+  return [...plan.levels]
+    .filter(([service, level]) => !granted.has(service) || (level === 'readwrite' && granted.get(service) === 'read'))
+    .map(([service]) => service);
+}
+
+/** The response text and refs for a grant change that ran. */
+function grantChangeResult(
+  result: AuthResult, plan: GrantPlan, heldUnknown: boolean,
+  labels: { success: string; failure: string },
+): { text: string; refs: Record<string, unknown> } {
+  if (result.status !== 'success') {
+    return {
+      text: `${labels.failure}: ${result.error}`,
+      refs: { status: result.status, account: result.account, email: result.account, ...planRefs(plan) },
+    };
+  }
+  // Report what Google granted, not what was asked: the person can untick a permission.
+  const granted = levelsFromScopes(result.scopes ?? []);
+  return {
+    text: `${labels.success} **${result.account}**: ${describeLevels(granted)}${describeChange(plan, granted, heldUnknown)}`,
+    refs: {
+      status: result.status, account: result.account, email: result.account, ...planRefs(plan),
+      levels: Object.fromEntries(granted), notGranted: notGrantedAsPlanned(plan, granted),
+    },
+  };
+}
+
+/**
+ * The refusal for a grant change that would have to guess what the install holds. The
+ * caller can name every service it should hold with `replace: true`, which is also how
+ * an unreadable credential is replaced.
+ */
+function unknownGrantRefusal(email: string, held: Extract<HeldGrant, { state: 'unknown' }>, operation: string): Error {
+  return new Error(
+    `${operation} cannot keep what this install holds for ${email}, because ${held.reason}. ` +
+    `Name every service it should hold and pass replace: true, e.g. ` +
+    `manage_accounts {"operation":"scopes","email":"${email}","services":"${ALL_SERVICES}","replace":true}`,
+  );
 }
 
 /** The parts of a plan a response carries in refs. */
@@ -349,20 +407,24 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
       if (params.email !== undefined && typeof params.email !== 'string') {
         throw new Error(`email must be a string, got ${typeof params.email}`);
       }
-      const email = (params.email as string | undefined)?.trim() || undefined;
+      const given = (params.email as string | undefined)?.trim() || undefined;
+      // Credential files are named by the address as stored, so a reconnect that spells it
+      // with different case must still find what this install holds.
+      const email = given ? (await findRegisteredAccount(given))?.email ?? given : undefined;
       const resolved = await resolveAccess(params, email);
       const access = resolved.access;
       // Optional: narrow the first grant to named services (same format as `scopes`).
       // Absent means every service, exactly as before.
       const services = params.services !== undefined ? parseServices(params.services).join(',') : undefined;
 
-      // An account this install already holds is a grant change, built the way `scopes`
-      // builds one: every service it holds is kept, so reconnecting can never narrow it
-      // (ADR-207).
-      const held = email ? await heldLevels(email) : undefined;
-      if (email && held && held.size > 0) {
+      // An account this install holds, or held until Google refused its token, is a grant
+      // change built the way `scopes` builds one: every service it holds is kept at the
+      // scopes it holds, so reconnecting never narrows it (ADR-207).
+      const held: HeldGrant = email ? await heldGrant(email) : { state: 'none' };
+      if (email && held.state === 'unknown') throw unknownGrantRefusal(email, held, 'authenticate');
+      if (email && held.state === 'held') {
         const plan = planGrant({
-          held, named: (services ?? ALL_SERVICES).split(','),
+          held: held.levels, heldScopes: held.scopes, named: (services ?? ALL_SERVICES).split(','),
           access: requestedAccess(params), defaultAccess: access,
         });
         const warning = writeAccessWarning(
@@ -372,12 +434,11 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
         );
         if (warning) return warning;
         const result = await changeGrant(clientId, clientSecret, email, plan);
-        const statusText = result.status === 'success'
-          ? `Account re-authenticated: **${result.account}**: ${describeLevels(plan)}${describeChange(plan)}`
-          : `Authentication failed: ${result.error}`;
+        const outcome = grantChangeResult(result, plan, false, { success: 'Account re-authenticated:', failure: 'Authentication failed' });
         return {
-          text: statusText + nextSteps('accounts', 'authenticate'),
-          refs: { status: result.status, account: result.account, email: result.account, ...planRefs(plan) },
+          text: outcome.text + nextSteps('accounts', 'authenticate'),
+          // The same fields the add-account path reports, so the shape does not depend on the path.
+          refs: { ...outcome.refs, access, accessFrom: resolved.from, stillAllowWrites: plan.stillAllowWrites },
         };
       }
 
@@ -478,42 +539,34 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
       // Each install's token is its grant (ADR-207). The request keeps every service this
       // install holds unless the caller says replace, because Google's consent screen
       // shows only what is being added and never what is being lost.
-      const held = await heldLevels(email);
-      if (held === undefined && !replace) {
-        throw new Error(
-          `The credential for ${email} does not record which services it holds, so scopes cannot keep them. ` +
-          `Name every service it should hold and pass replace: true, e.g. ` +
-          `manage_accounts {"operation":"scopes","email":"${email}","services":"${ALL_SERVICES}","replace":true}`,
-        );
-      }
-      const resolved = await resolveAccess(params, email);
+      const account = (await findRegisteredAccount(email))?.email ?? email;
+      const held = await heldGrant(account);
+      if (held.state === 'unknown' && !replace) throw unknownGrantRefusal(account, held, 'scopes');
+      const resolved = await resolveAccess(params, account);
       const plan = planGrant({
-        held: held ?? new Map(), named, access: requestedAccess(params), defaultAccess: resolved.access, replace,
+        held: held.state === 'held' ? held.levels : new Map(),
+        heldScopes: held.state === 'held' ? held.scopes : undefined,
+        named, access: requestedAccess(params), defaultAccess: resolved.access, replace,
       });
 
       // Same gate as authenticate — say it before the browser opens, not after.
       const warning = writeAccessWarning(
         plan.stillAllowWrites,
         params,
-        `manage_accounts {"operation":"scopes","email":"${email}","services":"${named.join(',')}",` +
+        `manage_accounts {"operation":"scopes","email":"${account}","services":"${named.join(',')}",` +
           `${replace ? '"replace":true,' : ''}"access":"read","confirmWriteAccess":true}`,
         true,
       );
       if (warning) return warning;
 
-      const result = await changeGrant(clientId, clientSecret, email, plan);
-      const grantNote = plan.stillAllowWrites.length
+      const result = await changeGrant(clientId, clientSecret, account, plan);
+      const grantNote = result.status === 'success' && plan.stillAllowWrites.length
         ? `\n\n> Read-only was requested. ${plan.stillAllowWrites.join(', ')} had no read-only option and can still be changed by this account.`
         : '';
-      const statusText = result.status === 'success'
-        ? `Scopes updated for **${result.account}**: ${describeLevels(plan)}${describeChange(plan)}${grantNote}`
-        : `Scope update failed: ${result.error}`;
+      const outcome = grantChangeResult(result, plan, held.state === 'unknown', { success: 'Scopes updated for', failure: 'Scope update failed' });
       return {
-        text: statusText + nextSteps('accounts', 'scopes', { email }),
-        refs: {
-          status: result.status, email: result.account, replace, ...planRefs(plan),
-          accessFrom: resolved.from, stillAllowWrites: plan.stillAllowWrites,
-        },
+        text: outcome.text + grantNote + nextSteps('accounts', 'scopes', { email: account }),
+        refs: { ...outcome.refs, replace, accessFrom: resolved.from, stillAllowWrites: plan.stillAllowWrites },
       };
     }
 
