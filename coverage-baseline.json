@@ -1,6 +1,6 @@
 {
   "apiSurface": "google-discovery (calendar/v3, docs/v1, drive/v3, gmail/v1, meet/v2, people/v1, sheets/v4, tasks/v1)",
-  "generatedAt": "2026-08-17T16:14:04.651Z",
+  "generatedAt": "2026-12-10T20:52:26.820Z",
   "services": {
     "calendar": {
       "operations": {
@@ -85,8 +85,7 @@
         "events.delete": {
           "status": "covered",
           "params": {
-            "sendNotifications": "gap",
-            "sendUpdates": "gap"
+            "sendNotifications": "gap"
           }
         },
         "events.get": {
@@ -136,15 +135,13 @@
             "eventLabelVersion": "gap",
             "maxAttendees": "gap",
             "sendNotifications": "gap",
-            "sendUpdates": "gap",
             "supportsAttachments": "gap"
           }
         },
         "events.quickAdd": {
           "status": "covered",
           "params": {
-            "sendNotifications": "gap",
-            "sendUpdates": "gap"
+            "sendNotifications": "gap"
           }
         },
         "events.update": {
@@ -178,6 +175,7 @@
         "documents.get": {
           "status": "covered",
           "params": {
+            "commentsViewMode": "gap",
             "includeTabsContent": "gap",
             "suggestionsViewMode": "gap"
           }
@@ -287,6 +285,7 @@
         "files.copy": {
           "status": "covered",
           "params": {
+            "copyComments": "gap",
             "ignoreDefaultVisibility": "gap",
             "includeLabels": "gap",
             "includePermissionsForView": "gap",
@@ -728,19 +727,13 @@
           "status": "covered"
         },
         "conferenceRecords.list": {
-          "status": "covered",
-          "params": {
-            "pageToken": "gap"
-          }
+          "status": "covered"
         },
         "conferenceRecords.participants.get": {
           "status": "gap"
         },
         "conferenceRecords.participants.list": {
-          "status": "covered",
-          "params": {
-            "pageToken": "gap"
-          }
+          "status": "covered"
         },
         "conferenceRecords.participants.participantSessions.get": {
           "status": "gap"
@@ -754,8 +747,7 @@
         "conferenceRecords.recordings.list": {
           "status": "covered",
           "params": {
-            "pageSize": "gap",
-            "pageToken": "gap"
+            "pageSize": "gap"
           }
         },
         "conferenceRecords.smartNotes.get": {
@@ -764,18 +756,14 @@
         "conferenceRecords.smartNotes.list": {
           "status": "covered",
           "params": {
-            "pageSize": "gap",
-            "pageToken": "gap"
+            "pageSize": "gap"
           }
         },
         "conferenceRecords.transcripts.entries.get": {
           "status": "gap"
         },
         "conferenceRecords.transcripts.entries.list": {
-          "status": "covered",
-          "params": {
-            "pageToken": "gap"
-          }
+          "status": "covered"
         },
         "conferenceRecords.transcripts.get": {
           "status": "covered"
@@ -794,6 +782,24 @@
         },
         "spaces.get": {
           "status": "covered"
+        },
+        "spaces.members.batchUpdate": {
+          "status": "gap"
+        },
+        "spaces.members.create": {
+          "status": "gap"
+        },
+        "spaces.members.delete": {
+          "status": "gap"
+        },
+        "spaces.members.get": {
+          "status": "gap"
+        },
+        "spaces.members.list": {
+          "status": "gap"
+        },
+        "spaces.members.patch": {
+          "status": "gap"
         },
         "spaces.patch": {
           "status": "covered",
@@ -949,6 +955,7 @@
         "spreadsheets.get": {
           "status": "covered",
           "params": {
+            "commentsViewMode": "gap",
             "excludeTablesInBandedRanges": "gap",
             "includeGridData": "gap",
             "ranges": "gap"
