@@ -311,8 +311,10 @@ async function runOAuth(
         errorType: 'SignedInAsOtherAccount',
         error:
           `The browser signed in as ${result.email}, not ${plannedFor}. The request was built from what this ` +
-          `server holds for ${plannedFor}, so nothing was saved. Run the call again and choose ${plannedFor} in the browser, ` +
-          `or, to connect ${result.email} instead, call manage_accounts {"operation":"authenticate","email":"${result.email}"}.`,
+          `server holds for ${plannedFor}, so nothing was saved. Run the call again and choose ${plannedFor} in the browser; ` +
+          `the page opens in the browser window that was in front last, so someone who keeps one Google account per ` +
+          `browser profile brings the browser profile signed in as ${plannedFor} to the front first. ` +
+          `To connect ${result.email} instead, call manage_accounts {"operation":"authenticate","email":"${result.email}"}.`,
       };
     }
     // Adding an account asks for a fixed set. When the person signs in as an account this
