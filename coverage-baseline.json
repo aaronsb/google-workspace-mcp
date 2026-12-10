@@ -2,668 +2,18 @@
   "apiSurface": "google-discovery (calendar/v3, docs/v1, drive/v3, gmail/v1, meet/v2, people/v1, sheets/v4, tasks/v1)",
   "generatedAt": "2026-08-17T16:14:04.651Z",
   "services": {
-    "drive": {
-      "operations": {
-        "files.delete": {
-          "status": "covered",
-          "params": {
-            "supportsAllDrives": "gap"
-          }
-        },
-        "files.listLabels": {
-          "status": "gap"
-        },
-        "files.download": {
-          "status": "gap"
-        },
-        "files.generateCseToken": {
-          "status": "gap"
-        },
-        "files.export": {
-          "status": "covered"
-        },
-        "files.generateIds": {
-          "status": "gap"
-        },
-        "files.get": {
-          "status": "covered",
-          "params": {
-            "includePermissionsForView": "gap",
-            "includeLabels": "gap",
-            "acknowledgeAbuse": "gap",
-            "supportsAllDrives": "gap"
-          }
-        },
-        "files.modifyLabels": {
-          "status": "gap"
-        },
-        "files.watch": {
-          "status": "gap"
-        },
-        "files.list": {
-          "status": "covered",
-          "params": {
-            "spaces": "gap",
-            "includeItemsFromAllDrives": "gap",
-            "includePermissionsForView": "gap",
-            "includeLabels": "gap",
-            "pageToken": "gap",
-            "driveId": "gap",
-            "orderBy": "gap",
-            "supportsAllDrives": "gap",
-            "corpora": "gap"
-          }
-        },
-        "files.emptyTrash": {
-          "status": "gap"
-        },
-        "files.copy": {
-          "status": "covered",
-          "params": {
-            "includePermissionsForView": "gap",
-            "includeLabels": "gap",
-            "keepRevisionForever": "gap",
-            "ignoreDefaultVisibility": "gap",
-            "supportsAllDrives": "gap",
-            "ocrLanguage": "gap"
-          }
-        },
-        "files.update": {
-          "status": "covered",
-          "params": {
-            "useContentAsIndexableText": "gap",
-            "includePermissionsForView": "gap",
-            "includeLabels": "gap",
-            "ocrLanguage": "gap",
-            "supportsAllDrives": "gap",
-            "keepRevisionForever": "gap"
-          }
-        },
-        "files.create": {
-          "status": "covered",
-          "params": {
-            "ignoreDefaultVisibility": "gap",
-            "supportsAllDrives": "gap",
-            "includePermissionsForView": "gap",
-            "keepRevisionForever": "gap",
-            "ocrLanguage": "gap",
-            "useContentAsIndexableText": "gap",
-            "includeLabels": "gap"
-          }
-        },
-        "changes.list": {
-          "status": "gap"
-        },
-        "changes.getStartPageToken": {
-          "status": "gap"
-        },
-        "changes.watch": {
-          "status": "gap"
-        },
-        "apps.get": {
-          "status": "gap"
-        },
-        "apps.list": {
-          "status": "gap"
-        },
-        "revisions.list": {
-          "status": "gap"
-        },
-        "revisions.delete": {
-          "status": "gap"
-        },
-        "revisions.get": {
-          "status": "gap"
-        },
-        "revisions.update": {
-          "status": "gap"
-        },
-        "teamdrives.delete": {
-          "status": "gap"
-        },
-        "teamdrives.create": {
-          "status": "gap"
-        },
-        "teamdrives.list": {
-          "status": "gap"
-        },
-        "teamdrives.get": {
-          "status": "gap"
-        },
-        "teamdrives.update": {
-          "status": "gap"
-        },
-        "permissions.delete": {
-          "status": "covered",
-          "params": {
-            "useDomainAdminAccess": "gap",
-            "supportsAllDrives": "gap"
-          }
-        },
-        "permissions.create": {
-          "status": "covered",
-          "params": {
-            "supportsAllDrives": "gap",
-            "useDomainAdminAccess": "gap",
-            "moveToNewOwnersRoot": "gap",
-            "transferOwnership": "gap",
-            "emailMessage": "gap",
-            "sendNotificationEmail": "gap"
-          }
-        },
-        "permissions.list": {
-          "status": "covered",
-          "params": {
-            "supportsAllDrives": "gap",
-            "useDomainAdminAccess": "gap",
-            "pageSize": "gap",
-            "includePermissionsForView": "gap",
-            "pageToken": "gap"
-          }
-        },
-        "permissions.get": {
-          "status": "gap"
-        },
-        "permissions.update": {
-          "status": "covered",
-          "params": {
-            "transferOwnership": "gap",
-            "supportsAllDrives": "gap",
-            "permissionId": "gap",
-            "removeExpiration": "gap",
-            "useDomainAdminAccess": "gap"
-          }
-        },
-        "accessproposals.list": {
-          "status": "gap"
-        },
-        "accessproposals.get": {
-          "status": "gap"
-        },
-        "accessproposals.resolve": {
-          "status": "gap"
-        },
-        "about.get": {
-          "status": "gap"
-        },
-        "comments.delete": {
-          "status": "gap"
-        },
-        "comments.get": {
-          "status": "covered",
-          "params": {
-            "includeDeleted": "gap"
-          }
-        },
-        "comments.update": {
-          "status": "covered"
-        },
-        "comments.create": {
-          "status": "covered"
-        },
-        "comments.list": {
-          "status": "covered",
-          "params": {
-            "pageToken": "gap",
-            "pageSize": "gap",
-            "startModifiedTime": "gap"
-          }
-        },
-        "replies.get": {
-          "status": "gap"
-        },
-        "replies.update": {
-          "status": "gap"
-        },
-        "replies.create": {
-          "status": "covered"
-        },
-        "replies.list": {
-          "status": "gap"
-        },
-        "replies.delete": {
-          "status": "gap"
-        },
-        "channels.stop": {
-          "status": "gap"
-        },
-        "operations.get": {
-          "status": "gap"
-        },
-        "drives.hide": {
-          "status": "gap"
-        },
-        "drives.get": {
-          "status": "gap"
-        },
-        "drives.update": {
-          "status": "gap"
-        },
-        "drives.create": {
-          "status": "gap"
-        },
-        "drives.list": {
-          "status": "gap"
-        },
-        "drives.delete": {
-          "status": "gap"
-        },
-        "drives.unhide": {
-          "status": "gap"
-        },
-        "approvals.list": {
-          "status": "gap"
-        },
-        "approvals.comment": {
-          "status": "gap"
-        },
-        "approvals.decline": {
-          "status": "gap"
-        },
-        "approvals.get": {
-          "status": "gap"
-        },
-        "approvals.cancel": {
-          "status": "gap"
-        },
-        "approvals.start": {
-          "status": "gap"
-        },
-        "approvals.approve": {
-          "status": "gap"
-        },
-        "approvals.reassign": {
-          "status": "gap"
-        }
-      }
-    },
-    "sheets": {
-      "operations": {
-        "spreadsheets.get": {
-          "status": "covered",
-          "params": {
-            "includeGridData": "gap",
-            "ranges": "gap",
-            "excludeTablesInBandedRanges": "gap"
-          }
-        },
-        "spreadsheets.batchUpdate": {
-          "status": "covered"
-        },
-        "spreadsheets.create": {
-          "status": "covered"
-        },
-        "spreadsheets.getByDataFilter": {
-          "status": "gap"
-        },
-        "spreadsheets.values.batchGetByDataFilter": {
-          "status": "gap"
-        },
-        "spreadsheets.values.batchUpdateByDataFilter": {
-          "status": "gap"
-        },
-        "spreadsheets.values.batchGet": {
-          "status": "gap"
-        },
-        "spreadsheets.values.batchClearByDataFilter": {
-          "status": "gap"
-        },
-        "spreadsheets.values.append": {
-          "status": "covered",
-          "params": {
-            "includeValuesInResponse": "gap",
-            "responseDateTimeRenderOption": "gap",
-            "insertDataOption": "gap",
-            "responseValueRenderOption": "gap"
-          }
-        },
-        "spreadsheets.values.clear": {
-          "status": "covered"
-        },
-        "spreadsheets.values.batchClear": {
-          "status": "gap"
-        },
-        "spreadsheets.values.update": {
-          "status": "covered",
-          "params": {
-            "includeValuesInResponse": "gap",
-            "responseDateTimeRenderOption": "gap",
-            "responseValueRenderOption": "gap"
-          }
-        },
-        "spreadsheets.values.get": {
-          "status": "covered",
-          "params": {
-            "majorDimension": "gap",
-            "valueRenderOption": "gap",
-            "dateTimeRenderOption": "gap"
-          }
-        },
-        "spreadsheets.values.batchUpdate": {
-          "status": "gap"
-        },
-        "spreadsheets.developerMetadata.search": {
-          "status": "gap"
-        },
-        "spreadsheets.developerMetadata.get": {
-          "status": "gap"
-        },
-        "spreadsheets.sheets.copyTo": {
-          "status": "covered"
-        }
-      }
-    },
-    "gmail": {
-      "operations": {
-        "users.watch": {
-          "status": "gap"
-        },
-        "users.getProfile": {
-          "status": "gap"
-        },
-        "users.stop": {
-          "status": "gap"
-        },
-        "users.history.list": {
-          "status": "gap"
-        },
-        "users.threads.get": {
-          "status": "covered",
-          "params": {
-            "format": "gap",
-            "metadataHeaders": "gap"
-          }
-        },
-        "users.threads.untrash": {
-          "status": "gap"
-        },
-        "users.threads.list": {
-          "status": "covered",
-          "params": {
-            "includeSpamTrash": "gap",
-            "labelIds": "gap"
-          }
-        },
-        "users.threads.delete": {
-          "status": "gap"
-        },
-        "users.threads.trash": {
-          "status": "gap"
-        },
-        "users.threads.modify": {
-          "status": "gap"
-        },
-        "users.labels.create": {
-          "status": "covered"
-        },
-        "users.labels.get": {
-          "status": "gap"
-        },
-        "users.labels.delete": {
-          "status": "gap"
-        },
-        "users.labels.list": {
-          "status": "covered"
-        },
-        "users.labels.update": {
-          "status": "gap"
-        },
-        "users.labels.patch": {
-          "status": "gap"
-        },
-        "users.settings.getPop": {
-          "status": "gap"
-        },
-        "users.settings.updatePop": {
-          "status": "gap"
-        },
-        "users.settings.getAutoForwarding": {
-          "status": "gap"
-        },
-        "users.settings.getImap": {
-          "status": "gap"
-        },
-        "users.settings.updateLanguage": {
-          "status": "gap"
-        },
-        "users.settings.updateAutoForwarding": {
-          "status": "gap"
-        },
-        "users.settings.updateVacation": {
-          "status": "gap"
-        },
-        "users.settings.updateImap": {
-          "status": "gap"
-        },
-        "users.settings.getVacation": {
-          "status": "gap"
-        },
-        "users.settings.getLanguage": {
-          "status": "gap"
-        },
-        "users.settings.forwardingAddresses.create": {
-          "status": "gap"
-        },
-        "users.settings.forwardingAddresses.get": {
-          "status": "gap"
-        },
-        "users.settings.forwardingAddresses.delete": {
-          "status": "gap"
-        },
-        "users.settings.forwardingAddresses.list": {
-          "status": "gap"
-        },
-        "users.settings.filters.get": {
-          "status": "covered"
-        },
-        "users.settings.filters.create": {
-          "status": "covered"
-        },
-        "users.settings.filters.list": {
-          "status": "covered"
-        },
-        "users.settings.filters.delete": {
-          "status": "covered"
-        },
-        "users.settings.delegates.create": {
-          "status": "gap"
-        },
-        "users.settings.delegates.get": {
-          "status": "gap"
-        },
-        "users.settings.delegates.delete": {
-          "status": "gap"
-        },
-        "users.settings.delegates.list": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.delete": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.list": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.create": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.get": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.patch": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.verify": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.update": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.smimeInfo.list": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.smimeInfo.insert": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.smimeInfo.delete": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.smimeInfo.get": {
-          "status": "gap"
-        },
-        "users.settings.sendAs.smimeInfo.setDefault": {
-          "status": "gap"
-        },
-        "users.settings.cse.keypairs.create": {
-          "status": "gap"
-        },
-        "users.settings.cse.keypairs.disable": {
-          "status": "gap"
-        },
-        "users.settings.cse.keypairs.get": {
-          "status": "gap"
-        },
-        "users.settings.cse.keypairs.list": {
-          "status": "gap"
-        },
-        "users.settings.cse.keypairs.obliterate": {
-          "status": "gap"
-        },
-        "users.settings.cse.keypairs.enable": {
-          "status": "gap"
-        },
-        "users.settings.cse.identities.delete": {
-          "status": "gap"
-        },
-        "users.settings.cse.identities.list": {
-          "status": "gap"
-        },
-        "users.settings.cse.identities.create": {
-          "status": "gap"
-        },
-        "users.settings.cse.identities.get": {
-          "status": "gap"
-        },
-        "users.settings.cse.identities.patch": {
-          "status": "gap"
-        },
-        "users.drafts.update": {
-          "status": "gap"
-        },
-        "users.drafts.create": {
-          "status": "gap"
-        },
-        "users.drafts.get": {
-          "status": "gap"
-        },
-        "users.drafts.delete": {
-          "status": "covered"
-        },
-        "users.drafts.list": {
-          "status": "covered",
-          "params": {
-            "includeSpamTrash": "gap"
-          }
-        },
-        "users.drafts.send": {
-          "status": "gap"
-        },
-        "users.messages.import": {
-          "status": "gap"
-        },
-        "users.messages.modify": {
-          "status": "covered"
-        },
-        "users.messages.trash": {
-          "status": "covered"
-        },
-        "users.messages.untrash": {
-          "status": "covered"
-        },
-        "users.messages.list": {
-          "status": "covered",
-          "params": {
-            "includeSpamTrash": "gap",
-            "labelIds": "gap"
-          }
-        },
-        "users.messages.batchDelete": {
-          "status": "gap"
-        },
-        "users.messages.delete": {
-          "status": "gap"
-        },
-        "users.messages.insert": {
-          "status": "gap"
-        },
-        "users.messages.send": {
-          "status": "gap"
-        },
-        "users.messages.batchModify": {
-          "status": "covered"
-        },
-        "users.messages.get": {
-          "status": "covered",
-          "params": {
-            "format": "gap",
-            "metadataHeaders": "gap"
-          }
-        },
-        "users.messages.attachments.get": {
-          "status": "covered",
-          "params": {
-            "id": "gap"
-          }
-        }
-      }
-    },
     "calendar": {
       "operations": {
-        "freebusy.query": {
-          "status": "covered"
-        },
-        "channels.stop": {
-          "status": "gap"
-        },
-        "calendars.get": {
-          "status": "gap"
-        },
-        "calendars.patch": {
-          "status": "gap"
-        },
-        "calendars.update": {
-          "status": "gap"
-        },
-        "calendars.clear": {
-          "status": "gap"
-        },
-        "calendars.transferOwnership": {
-          "status": "gap"
-        },
-        "calendars.delete": {
-          "status": "gap"
-        },
-        "calendars.insert": {
-          "status": "gap"
-        },
-        "settings.list": {
-          "status": "gap"
-        },
-        "settings.watch": {
-          "status": "gap"
-        },
-        "settings.get": {
-          "status": "gap"
-        },
         "acl.delete": {
+          "status": "gap"
+        },
+        "acl.get": {
           "status": "gap"
         },
         "acl.insert": {
           "status": "gap"
         },
-        "acl.watch": {
-          "status": "gap"
-        },
-        "acl.get": {
+        "acl.list": {
           "status": "gap"
         },
         "acl.patch": {
@@ -672,11 +22,29 @@
         "acl.update": {
           "status": "gap"
         },
-        "acl.list": {
+        "acl.watch": {
+          "status": "gap"
+        },
+        "calendarList.delete": {
           "status": "gap"
         },
         "calendarList.get": {
           "status": "gap"
+        },
+        "calendarList.insert": {
+          "status": "gap"
+        },
+        "calendarList.list": {
+          "status": "covered",
+          "params": {
+            "maxResults": "gap",
+            "minAccessRole": "gap",
+            "pageToken": "gap",
+            "showDeleted": "gap",
+            "showHidden": "gap",
+            "showOwnOrganizationOnly": "gap",
+            "syncToken": "gap"
+          }
         },
         "calendarList.patch": {
           "status": "gap"
@@ -684,47 +52,77 @@
         "calendarList.update": {
           "status": "gap"
         },
-        "calendarList.list": {
-          "status": "covered",
-          "params": {
-            "showOwnOrganizationOnly": "gap",
-            "syncToken": "gap",
-            "maxResults": "gap",
-            "showHidden": "gap",
-            "pageToken": "gap",
-            "showDeleted": "gap",
-            "minAccessRole": "gap"
-          }
-        },
-        "calendarList.delete": {
-          "status": "gap"
-        },
-        "calendarList.insert": {
-          "status": "gap"
-        },
         "calendarList.watch": {
+          "status": "gap"
+        },
+        "calendars.clear": {
+          "status": "gap"
+        },
+        "calendars.delete": {
+          "status": "gap"
+        },
+        "calendars.get": {
+          "status": "gap"
+        },
+        "calendars.insert": {
+          "status": "gap"
+        },
+        "calendars.patch": {
+          "status": "gap"
+        },
+        "calendars.transferOwnership": {
+          "status": "gap"
+        },
+        "calendars.update": {
+          "status": "gap"
+        },
+        "channels.stop": {
           "status": "gap"
         },
         "colors.get": {
           "status": "gap"
         },
+        "events.delete": {
+          "status": "covered",
+          "params": {
+            "sendNotifications": "gap",
+            "sendUpdates": "gap"
+          }
+        },
+        "events.get": {
+          "status": "covered",
+          "params": {
+            "alwaysIncludeEmail": "gap",
+            "maxAttendees": "gap",
+            "timeZone": "gap"
+          }
+        },
+        "events.import": {
+          "status": "gap"
+        },
+        "events.insert": {
+          "status": "gap"
+        },
+        "events.instances": {
+          "status": "gap"
+        },
         "events.list": {
           "status": "covered",
           "params": {
-            "privateExtendedProperty": "gap",
-            "orderBy": "gap",
-            "syncToken": "gap",
-            "maxAttendees": "gap",
-            "timeZone": "gap",
-            "showDeleted": "gap",
-            "iCalUID": "gap",
-            "singleEvents": "gap",
-            "updatedMin": "gap",
-            "sharedExtendedProperty": "gap",
-            "showHiddenInvitations": "gap",
+            "alwaysIncludeEmail": "gap",
             "eventTypes": "gap",
+            "iCalUID": "gap",
+            "maxAttendees": "gap",
+            "orderBy": "gap",
             "pageToken": "gap",
-            "alwaysIncludeEmail": "gap"
+            "privateExtendedProperty": "gap",
+            "sharedExtendedProperty": "gap",
+            "showDeleted": "gap",
+            "showHiddenInvitations": "gap",
+            "singleEvents": "gap",
+            "syncToken": "gap",
+            "timeZone": "gap",
+            "updatedMin": "gap"
           }
         },
         "events.move": {
@@ -734,37 +132,13 @@
           "status": "covered",
           "params": {
             "alwaysIncludeEmail": "gap",
+            "conferenceDataVersion": "gap",
             "eventLabelVersion": "gap",
             "maxAttendees": "gap",
-            "conferenceDataVersion": "gap",
-            "sendUpdates": "gap",
-            "supportsAttachments": "gap",
-            "sendNotifications": "gap"
-          }
-        },
-        "events.get": {
-          "status": "covered",
-          "params": {
-            "timeZone": "gap",
-            "alwaysIncludeEmail": "gap",
-            "maxAttendees": "gap"
-          }
-        },
-        "events.delete": {
-          "status": "covered",
-          "params": {
             "sendNotifications": "gap",
-            "sendUpdates": "gap"
+            "sendUpdates": "gap",
+            "supportsAttachments": "gap"
           }
-        },
-        "events.insert": {
-          "status": "gap"
-        },
-        "events.instances": {
-          "status": "gap"
-        },
-        "events.import": {
-          "status": "gap"
         },
         "events.quickAdd": {
           "status": "covered",
@@ -778,15 +152,27 @@
         },
         "events.watch": {
           "status": "gap"
+        },
+        "freebusy.query": {
+          "status": "covered"
+        },
+        "settings.get": {
+          "status": "gap"
+        },
+        "settings.list": {
+          "status": "gap"
+        },
+        "settings.watch": {
+          "status": "gap"
         }
       }
     },
     "docs": {
       "operations": {
-        "documents.create": {
+        "documents.batchUpdate": {
           "status": "covered"
         },
-        "documents.batchUpdate": {
+        "documents.create": {
           "status": "covered"
         },
         "documents.get": {
@@ -798,217 +184,546 @@
         }
       }
     },
-    "tasks": {
+    "drive": {
       "operations": {
-        "tasks.delete": {
+        "about.get": {
+          "status": "gap"
+        },
+        "accessproposals.get": {
+          "status": "gap"
+        },
+        "accessproposals.list": {
+          "status": "gap"
+        },
+        "accessproposals.resolve": {
+          "status": "gap"
+        },
+        "approvals.approve": {
+          "status": "gap"
+        },
+        "approvals.cancel": {
+          "status": "gap"
+        },
+        "approvals.comment": {
+          "status": "gap"
+        },
+        "approvals.decline": {
+          "status": "gap"
+        },
+        "approvals.get": {
+          "status": "gap"
+        },
+        "approvals.list": {
+          "status": "gap"
+        },
+        "approvals.reassign": {
+          "status": "gap"
+        },
+        "approvals.start": {
+          "status": "gap"
+        },
+        "apps.get": {
+          "status": "gap"
+        },
+        "apps.list": {
+          "status": "gap"
+        },
+        "changes.getStartPageToken": {
+          "status": "gap"
+        },
+        "changes.list": {
+          "status": "gap"
+        },
+        "changes.watch": {
+          "status": "gap"
+        },
+        "channels.stop": {
+          "status": "gap"
+        },
+        "comments.create": {
           "status": "covered"
         },
-        "tasks.insert": {
+        "comments.delete": {
+          "status": "gap"
+        },
+        "comments.get": {
           "status": "covered",
           "params": {
-            "parent": "gap",
-            "previous": "gap"
+            "includeDeleted": "gap"
           }
         },
-        "tasks.patch": {
-          "status": "covered"
-        },
-        "tasks.move": {
-          "status": "gap"
-        },
-        "tasks.clear": {
-          "status": "gap"
-        },
-        "tasks.list": {
+        "comments.list": {
           "status": "covered",
           "params": {
-            "completedMax": "gap",
-            "showHidden": "gap",
-            "showDeleted": "gap",
-            "completedMin": "gap",
-            "dueMax": "gap",
-            "showAssigned": "gap",
-            "dueMin": "gap",
+            "pageSize": "gap",
             "pageToken": "gap",
-            "updatedMin": "gap"
+            "startModifiedTime": "gap"
           }
         },
-        "tasks.update": {
+        "comments.update": {
+          "status": "covered"
+        },
+        "drives.create": {
           "status": "gap"
         },
-        "tasks.get": {
-          "status": "covered"
+        "drives.delete": {
+          "status": "gap"
         },
-        "tasklists.get": {
-          "status": "covered"
+        "drives.get": {
+          "status": "gap"
         },
-        "tasklists.list": {
+        "drives.hide": {
+          "status": "gap"
+        },
+        "drives.list": {
+          "status": "gap"
+        },
+        "drives.unhide": {
+          "status": "gap"
+        },
+        "drives.update": {
+          "status": "gap"
+        },
+        "files.copy": {
           "status": "covered",
           "params": {
-            "maxResults": "gap",
-            "pageToken": "gap"
+            "ignoreDefaultVisibility": "gap",
+            "includeLabels": "gap",
+            "includePermissionsForView": "gap",
+            "keepRevisionForever": "gap",
+            "ocrLanguage": "gap",
+            "supportsAllDrives": "gap"
           }
         },
-        "tasklists.update": {
+        "files.create": {
+          "status": "covered",
+          "params": {
+            "ignoreDefaultVisibility": "gap",
+            "includeLabels": "gap",
+            "includePermissionsForView": "gap",
+            "keepRevisionForever": "gap",
+            "ocrLanguage": "gap",
+            "supportsAllDrives": "gap",
+            "useContentAsIndexableText": "gap"
+          }
+        },
+        "files.delete": {
+          "status": "covered",
+          "params": {
+            "supportsAllDrives": "gap"
+          }
+        },
+        "files.download": {
           "status": "gap"
         },
-        "tasklists.insert": {
-          "status": "covered"
-        },
-        "tasklists.patch": {
+        "files.emptyTrash": {
           "status": "gap"
         },
-        "tasklists.delete": {
+        "files.export": {
           "status": "covered"
+        },
+        "files.generateCseToken": {
+          "status": "gap"
+        },
+        "files.generateIds": {
+          "status": "gap"
+        },
+        "files.get": {
+          "status": "covered",
+          "params": {
+            "acknowledgeAbuse": "gap",
+            "includeLabels": "gap",
+            "includePermissionsForView": "gap",
+            "supportsAllDrives": "gap"
+          }
+        },
+        "files.list": {
+          "status": "covered",
+          "params": {
+            "corpora": "gap",
+            "driveId": "gap",
+            "includeItemsFromAllDrives": "gap",
+            "includeLabels": "gap",
+            "includePermissionsForView": "gap",
+            "orderBy": "gap",
+            "pageToken": "gap",
+            "spaces": "gap",
+            "supportsAllDrives": "gap"
+          }
+        },
+        "files.listLabels": {
+          "status": "gap"
+        },
+        "files.modifyLabels": {
+          "status": "gap"
+        },
+        "files.update": {
+          "status": "covered",
+          "params": {
+            "includeLabels": "gap",
+            "includePermissionsForView": "gap",
+            "keepRevisionForever": "gap",
+            "ocrLanguage": "gap",
+            "supportsAllDrives": "gap",
+            "useContentAsIndexableText": "gap"
+          }
+        },
+        "files.watch": {
+          "status": "gap"
+        },
+        "operations.get": {
+          "status": "gap"
+        },
+        "permissions.create": {
+          "status": "covered",
+          "params": {
+            "emailMessage": "gap",
+            "moveToNewOwnersRoot": "gap",
+            "sendNotificationEmail": "gap",
+            "supportsAllDrives": "gap",
+            "transferOwnership": "gap",
+            "useDomainAdminAccess": "gap"
+          }
+        },
+        "permissions.delete": {
+          "status": "covered",
+          "params": {
+            "supportsAllDrives": "gap",
+            "useDomainAdminAccess": "gap"
+          }
+        },
+        "permissions.get": {
+          "status": "gap"
+        },
+        "permissions.list": {
+          "status": "covered",
+          "params": {
+            "includePermissionsForView": "gap",
+            "pageSize": "gap",
+            "pageToken": "gap",
+            "supportsAllDrives": "gap",
+            "useDomainAdminAccess": "gap"
+          }
+        },
+        "permissions.update": {
+          "status": "covered",
+          "params": {
+            "permissionId": "gap",
+            "removeExpiration": "gap",
+            "supportsAllDrives": "gap",
+            "transferOwnership": "gap",
+            "useDomainAdminAccess": "gap"
+          }
+        },
+        "replies.create": {
+          "status": "covered"
+        },
+        "replies.delete": {
+          "status": "gap"
+        },
+        "replies.get": {
+          "status": "gap"
+        },
+        "replies.list": {
+          "status": "gap"
+        },
+        "replies.update": {
+          "status": "gap"
+        },
+        "revisions.delete": {
+          "status": "gap"
+        },
+        "revisions.get": {
+          "status": "gap"
+        },
+        "revisions.list": {
+          "status": "gap"
+        },
+        "revisions.update": {
+          "status": "gap"
+        },
+        "teamdrives.create": {
+          "status": "gap"
+        },
+        "teamdrives.delete": {
+          "status": "gap"
+        },
+        "teamdrives.get": {
+          "status": "gap"
+        },
+        "teamdrives.list": {
+          "status": "gap"
+        },
+        "teamdrives.update": {
+          "status": "gap"
         }
       }
     },
-    "people": {
+    "gmail": {
       "operations": {
-        "people.batchUpdateContacts": {
+        "users.drafts.create": {
+          "status": "gap"
+        },
+        "users.drafts.delete": {
           "status": "covered"
         },
-        "people.deleteContactPhoto": {
+        "users.drafts.get": {
           "status": "gap"
         },
-        "people.searchContacts": {
+        "users.drafts.list": {
           "status": "covered",
           "params": {
-            "readMask": "gap",
-            "sources": "gap"
+            "includeSpamTrash": "gap"
           }
         },
-        "people.listDirectoryPeople": {
-          "status": "covered",
-          "params": {
-            "sources": "gap",
-            "mergeSources": "gap",
-            "requestSyncToken": "gap",
-            "readMask": "gap",
-            "syncToken": "gap"
-          }
+        "users.drafts.send": {
+          "status": "gap"
         },
-        "people.batchCreateContacts": {
+        "users.drafts.update": {
+          "status": "gap"
+        },
+        "users.getProfile": {
+          "status": "gap"
+        },
+        "users.history.list": {
+          "status": "gap"
+        },
+        "users.labels.create": {
           "status": "covered"
         },
-        "people.deleteContact": {
+        "users.labels.delete": {
+          "status": "gap"
+        },
+        "users.labels.get": {
+          "status": "gap"
+        },
+        "users.labels.list": {
           "status": "covered"
         },
-        "people.createContact": {
-          "status": "covered",
-          "params": {
-            "sources": "gap",
-            "personFields": "gap"
-          }
-        },
-        "people.get": {
-          "status": "covered",
-          "params": {
-            "personFields": "gap",
-            "requestMask.includeField": "gap",
-            "sources": "gap"
-          }
-        },
-        "people.getBatchGet": {
-          "status": "covered",
-          "params": {
-            "personFields": "gap",
-            "requestMask.includeField": "gap",
-            "sources": "gap",
-            "resourceNames": "gap"
-          }
-        },
-        "people.updateContactPhoto": {
+        "users.labels.patch": {
           "status": "gap"
         },
-        "people.batchDeleteContacts": {
+        "users.labels.update": {
+          "status": "gap"
+        },
+        "users.messages.attachments.get": {
+          "status": "covered",
+          "params": {
+            "id": "gap"
+          }
+        },
+        "users.messages.batchDelete": {
+          "status": "gap"
+        },
+        "users.messages.batchModify": {
           "status": "covered"
         },
-        "people.updateContact": {
+        "users.messages.delete": {
+          "status": "gap"
+        },
+        "users.messages.get": {
           "status": "covered",
           "params": {
-            "personFields": "gap",
-            "sources": "gap",
-            "updatePersonFields": "gap"
+            "format": "gap",
+            "metadataHeaders": "gap"
           }
         },
-        "people.searchDirectoryPeople": {
+        "users.messages.import": {
+          "status": "gap"
+        },
+        "users.messages.insert": {
+          "status": "gap"
+        },
+        "users.messages.list": {
           "status": "covered",
           "params": {
-            "sources": "gap",
-            "mergeSources": "gap",
-            "readMask": "gap"
+            "includeSpamTrash": "gap",
+            "labelIds": "gap"
           }
         },
-        "people.connections.list": {
+        "users.messages.modify": {
+          "status": "covered"
+        },
+        "users.messages.send": {
+          "status": "gap"
+        },
+        "users.messages.trash": {
+          "status": "covered"
+        },
+        "users.messages.untrash": {
+          "status": "covered"
+        },
+        "users.settings.cse.identities.create": {
+          "status": "gap"
+        },
+        "users.settings.cse.identities.delete": {
+          "status": "gap"
+        },
+        "users.settings.cse.identities.get": {
+          "status": "gap"
+        },
+        "users.settings.cse.identities.list": {
+          "status": "gap"
+        },
+        "users.settings.cse.identities.patch": {
+          "status": "gap"
+        },
+        "users.settings.cse.keypairs.create": {
+          "status": "gap"
+        },
+        "users.settings.cse.keypairs.disable": {
+          "status": "gap"
+        },
+        "users.settings.cse.keypairs.enable": {
+          "status": "gap"
+        },
+        "users.settings.cse.keypairs.get": {
+          "status": "gap"
+        },
+        "users.settings.cse.keypairs.list": {
+          "status": "gap"
+        },
+        "users.settings.cse.keypairs.obliterate": {
+          "status": "gap"
+        },
+        "users.settings.delegates.create": {
+          "status": "gap"
+        },
+        "users.settings.delegates.delete": {
+          "status": "gap"
+        },
+        "users.settings.delegates.get": {
+          "status": "gap"
+        },
+        "users.settings.delegates.list": {
+          "status": "gap"
+        },
+        "users.settings.filters.create": {
+          "status": "covered"
+        },
+        "users.settings.filters.delete": {
+          "status": "covered"
+        },
+        "users.settings.filters.get": {
+          "status": "covered"
+        },
+        "users.settings.filters.list": {
+          "status": "covered"
+        },
+        "users.settings.forwardingAddresses.create": {
+          "status": "gap"
+        },
+        "users.settings.forwardingAddresses.delete": {
+          "status": "gap"
+        },
+        "users.settings.forwardingAddresses.get": {
+          "status": "gap"
+        },
+        "users.settings.forwardingAddresses.list": {
+          "status": "gap"
+        },
+        "users.settings.getAutoForwarding": {
+          "status": "gap"
+        },
+        "users.settings.getImap": {
+          "status": "gap"
+        },
+        "users.settings.getLanguage": {
+          "status": "gap"
+        },
+        "users.settings.getPop": {
+          "status": "gap"
+        },
+        "users.settings.getVacation": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.create": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.delete": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.get": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.list": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.patch": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.smimeInfo.delete": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.smimeInfo.get": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.smimeInfo.insert": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.smimeInfo.list": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.smimeInfo.setDefault": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.update": {
+          "status": "gap"
+        },
+        "users.settings.sendAs.verify": {
+          "status": "gap"
+        },
+        "users.settings.updateAutoForwarding": {
+          "status": "gap"
+        },
+        "users.settings.updateImap": {
+          "status": "gap"
+        },
+        "users.settings.updateLanguage": {
+          "status": "gap"
+        },
+        "users.settings.updatePop": {
+          "status": "gap"
+        },
+        "users.settings.updateVacation": {
+          "status": "gap"
+        },
+        "users.stop": {
+          "status": "gap"
+        },
+        "users.threads.delete": {
+          "status": "gap"
+        },
+        "users.threads.get": {
           "status": "covered",
           "params": {
-            "syncToken": "gap",
-            "resourceName": "gap",
-            "requestSyncToken": "gap",
-            "requestMask.includeField": "gap",
-            "personFields": "gap",
-            "sources": "gap"
+            "format": "gap",
+            "metadataHeaders": "gap"
           }
         },
-        "otherContacts.list": {
+        "users.threads.list": {
           "status": "covered",
           "params": {
-            "syncToken": "gap",
-            "readMask": "gap",
-            "requestSyncToken": "gap",
-            "sources": "gap"
+            "includeSpamTrash": "gap",
+            "labelIds": "gap"
           }
         },
-        "otherContacts.copyOtherContactToMyContactsGroup": {
+        "users.threads.modify": {
           "status": "gap"
         },
-        "otherContacts.search": {
-          "status": "covered",
-          "params": {
-            "readMask": "gap"
-          }
-        },
-        "contactGroups.list": {
+        "users.threads.trash": {
           "status": "gap"
         },
-        "contactGroups.update": {
+        "users.threads.untrash": {
           "status": "gap"
         },
-        "contactGroups.get": {
-          "status": "gap"
-        },
-        "contactGroups.delete": {
-          "status": "gap"
-        },
-        "contactGroups.batchGet": {
-          "status": "gap"
-        },
-        "contactGroups.create": {
-          "status": "gap"
-        },
-        "contactGroups.members.modify": {
+        "users.watch": {
           "status": "gap"
         }
       }
     },
     "meet": {
       "operations": {
-        "spaces.get": {
-          "status": "covered"
-        },
-        "spaces.create": {
-          "status": "covered"
-        },
-        "spaces.patch": {
-          "status": "covered",
-          "params": {
-            "updateMask": "gap"
-          }
-        },
-        "spaces.endActiveConference": {
-          "status": "covered"
-        },
         "conferenceRecords.get": {
           "status": "covered"
         },
@@ -1017,6 +732,21 @@
           "params": {
             "pageToken": "gap"
           }
+        },
+        "conferenceRecords.participants.get": {
+          "status": "gap"
+        },
+        "conferenceRecords.participants.list": {
+          "status": "covered",
+          "params": {
+            "pageToken": "gap"
+          }
+        },
+        "conferenceRecords.participants.participantSessions.get": {
+          "status": "gap"
+        },
+        "conferenceRecords.participants.participantSessions.list": {
+          "status": "gap"
         },
         "conferenceRecords.recordings.get": {
           "status": "covered"
@@ -1038,20 +768,14 @@
             "pageToken": "gap"
           }
         },
-        "conferenceRecords.participants.get": {
+        "conferenceRecords.transcripts.entries.get": {
           "status": "gap"
         },
-        "conferenceRecords.participants.list": {
+        "conferenceRecords.transcripts.entries.list": {
           "status": "covered",
           "params": {
             "pageToken": "gap"
           }
-        },
-        "conferenceRecords.participants.participantSessions.get": {
-          "status": "gap"
-        },
-        "conferenceRecords.participants.participantSessions.list": {
-          "status": "gap"
         },
         "conferenceRecords.transcripts.get": {
           "status": "covered"
@@ -1062,14 +786,290 @@
             "pageSize": "gap"
           }
         },
-        "conferenceRecords.transcripts.entries.get": {
-          "status": "gap"
+        "spaces.create": {
+          "status": "covered"
         },
-        "conferenceRecords.transcripts.entries.list": {
+        "spaces.endActiveConference": {
+          "status": "covered"
+        },
+        "spaces.get": {
+          "status": "covered"
+        },
+        "spaces.patch": {
           "status": "covered",
           "params": {
+            "updateMask": "gap"
+          }
+        }
+      }
+    },
+    "people": {
+      "operations": {
+        "contactGroups.batchGet": {
+          "status": "gap"
+        },
+        "contactGroups.create": {
+          "status": "gap"
+        },
+        "contactGroups.delete": {
+          "status": "gap"
+        },
+        "contactGroups.get": {
+          "status": "gap"
+        },
+        "contactGroups.list": {
+          "status": "gap"
+        },
+        "contactGroups.members.modify": {
+          "status": "gap"
+        },
+        "contactGroups.update": {
+          "status": "gap"
+        },
+        "otherContacts.copyOtherContactToMyContactsGroup": {
+          "status": "gap"
+        },
+        "otherContacts.list": {
+          "status": "covered",
+          "params": {
+            "readMask": "gap",
+            "requestSyncToken": "gap",
+            "sources": "gap",
+            "syncToken": "gap"
+          }
+        },
+        "otherContacts.search": {
+          "status": "covered",
+          "params": {
+            "readMask": "gap"
+          }
+        },
+        "people.batchCreateContacts": {
+          "status": "covered"
+        },
+        "people.batchDeleteContacts": {
+          "status": "covered"
+        },
+        "people.batchUpdateContacts": {
+          "status": "covered"
+        },
+        "people.connections.list": {
+          "status": "covered",
+          "params": {
+            "personFields": "gap",
+            "requestMask.includeField": "gap",
+            "requestSyncToken": "gap",
+            "resourceName": "gap",
+            "sources": "gap",
+            "syncToken": "gap"
+          }
+        },
+        "people.createContact": {
+          "status": "covered",
+          "params": {
+            "personFields": "gap",
+            "sources": "gap"
+          }
+        },
+        "people.deleteContact": {
+          "status": "covered"
+        },
+        "people.deleteContactPhoto": {
+          "status": "gap"
+        },
+        "people.get": {
+          "status": "covered",
+          "params": {
+            "personFields": "gap",
+            "requestMask.includeField": "gap",
+            "sources": "gap"
+          }
+        },
+        "people.getBatchGet": {
+          "status": "covered",
+          "params": {
+            "personFields": "gap",
+            "requestMask.includeField": "gap",
+            "resourceNames": "gap",
+            "sources": "gap"
+          }
+        },
+        "people.listDirectoryPeople": {
+          "status": "covered",
+          "params": {
+            "mergeSources": "gap",
+            "readMask": "gap",
+            "requestSyncToken": "gap",
+            "sources": "gap",
+            "syncToken": "gap"
+          }
+        },
+        "people.searchContacts": {
+          "status": "covered",
+          "params": {
+            "readMask": "gap",
+            "sources": "gap"
+          }
+        },
+        "people.searchDirectoryPeople": {
+          "status": "covered",
+          "params": {
+            "mergeSources": "gap",
+            "readMask": "gap",
+            "sources": "gap"
+          }
+        },
+        "people.updateContact": {
+          "status": "covered",
+          "params": {
+            "personFields": "gap",
+            "sources": "gap",
+            "updatePersonFields": "gap"
+          }
+        },
+        "people.updateContactPhoto": {
+          "status": "gap"
+        }
+      }
+    },
+    "sheets": {
+      "operations": {
+        "spreadsheets.batchUpdate": {
+          "status": "covered"
+        },
+        "spreadsheets.create": {
+          "status": "covered"
+        },
+        "spreadsheets.developerMetadata.get": {
+          "status": "gap"
+        },
+        "spreadsheets.developerMetadata.search": {
+          "status": "gap"
+        },
+        "spreadsheets.get": {
+          "status": "covered",
+          "params": {
+            "excludeTablesInBandedRanges": "gap",
+            "includeGridData": "gap",
+            "ranges": "gap"
+          }
+        },
+        "spreadsheets.getByDataFilter": {
+          "status": "gap"
+        },
+        "spreadsheets.sheets.copyTo": {
+          "status": "covered"
+        },
+        "spreadsheets.values.append": {
+          "status": "covered",
+          "params": {
+            "includeValuesInResponse": "gap",
+            "insertDataOption": "gap",
+            "responseDateTimeRenderOption": "gap",
+            "responseValueRenderOption": "gap"
+          }
+        },
+        "spreadsheets.values.batchClear": {
+          "status": "gap"
+        },
+        "spreadsheets.values.batchClearByDataFilter": {
+          "status": "gap"
+        },
+        "spreadsheets.values.batchGet": {
+          "status": "gap"
+        },
+        "spreadsheets.values.batchGetByDataFilter": {
+          "status": "gap"
+        },
+        "spreadsheets.values.batchUpdate": {
+          "status": "gap"
+        },
+        "spreadsheets.values.batchUpdateByDataFilter": {
+          "status": "gap"
+        },
+        "spreadsheets.values.clear": {
+          "status": "covered"
+        },
+        "spreadsheets.values.get": {
+          "status": "covered",
+          "params": {
+            "dateTimeRenderOption": "gap",
+            "majorDimension": "gap",
+            "valueRenderOption": "gap"
+          }
+        },
+        "spreadsheets.values.update": {
+          "status": "covered",
+          "params": {
+            "includeValuesInResponse": "gap",
+            "responseDateTimeRenderOption": "gap",
+            "responseValueRenderOption": "gap"
+          }
+        }
+      }
+    },
+    "tasks": {
+      "operations": {
+        "tasklists.delete": {
+          "status": "covered"
+        },
+        "tasklists.get": {
+          "status": "covered"
+        },
+        "tasklists.insert": {
+          "status": "covered"
+        },
+        "tasklists.list": {
+          "status": "covered",
+          "params": {
+            "maxResults": "gap",
             "pageToken": "gap"
           }
+        },
+        "tasklists.patch": {
+          "status": "gap"
+        },
+        "tasklists.update": {
+          "status": "gap"
+        },
+        "tasks.clear": {
+          "status": "gap"
+        },
+        "tasks.delete": {
+          "status": "covered"
+        },
+        "tasks.get": {
+          "status": "covered"
+        },
+        "tasks.insert": {
+          "status": "covered",
+          "params": {
+            "parent": "gap",
+            "previous": "gap"
+          }
+        },
+        "tasks.list": {
+          "status": "covered",
+          "params": {
+            "completedMax": "gap",
+            "completedMin": "gap",
+            "dueMax": "gap",
+            "dueMin": "gap",
+            "pageToken": "gap",
+            "showAssigned": "gap",
+            "showDeleted": "gap",
+            "showHidden": "gap",
+            "updatedMin": "gap"
+          }
+        },
+        "tasks.move": {
+          "status": "gap"
+        },
+        "tasks.patch": {
+          "status": "covered"
+        },
+        "tasks.update": {
+          "status": "gap"
         }
       }
     }
