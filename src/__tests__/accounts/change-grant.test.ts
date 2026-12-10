@@ -111,6 +111,8 @@ describe('changeGrant', () => {
     expect(sorted(mockFlow.mock.calls[0][2])).toEqual(sorted([
       ...BASE, `${G}gmail.modify`, `${G}gmail.settings.basic`, `${G}drive`, `${G}calendar`,
     ]));
+    // Google preselects the account the change is for.
+    expect(mockFlow.mock.calls[0][3]).toBe('a@test.com');
     const [savedFor, cred] = mockSave.mock.calls[0];
     expect(savedFor).toBe('a@test.com');
     expect(cred.scopes).toContain(`${G}drive`);

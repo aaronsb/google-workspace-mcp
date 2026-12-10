@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scopesForServices, SERVICE_SCOPE_MAP, SERVICE_SCOPE_MAP_READONLY, ALL_SERVICES } from '../../accounts/oauth.js';
+import { buildAuthUrl, scopesForServices, SERVICE_SCOPE_MAP, SERVICE_SCOPE_MAP_READONLY, ALL_SERVICES } from '../../accounts/oauth.js';
 
 describe('oauth', () => {
   describe('SERVICE_SCOPE_MAP', () => {
@@ -151,6 +151,24 @@ describe('oauth', () => {
       const { scopes } = scopesForServices('gmail,,drive,');
       expect(scopes).toContain('https://www.googleapis.com/auth/gmail.modify');
       expect(scopes).toContain('https://www.googleapis.com/auth/drive');
+    });
+  });
+
+  // Without these, Google signs in as whichever account the browser used last and shows no
+  // chooser, so a change for any other account could not be completed.
+  describe('buildAuthUrl', () => {
+    const params = (url: string) => new URL(url).searchParams;
+
+    it('always asks Google to show the account chooser', () => {
+      const url = buildAuthUrl('id', 'http://127.0.0.1:1/callback', ['openid'], 'state');
+      expect(params(url).get('prompt')).toBe('select_account consent');
+      expect(params(url).has('login_hint')).toBe(false);
+    });
+
+    it('preselects the account a change is planned for', () => {
+      const url = buildAuthUrl('id', 'http://127.0.0.1:1/callback', ['openid'], 'state', 'bob@example.com');
+      expect(params(url).get('login_hint')).toBe('bob@example.com');
+      expect(params(url).get('prompt')).toBe('select_account consent');
     });
   });
 });

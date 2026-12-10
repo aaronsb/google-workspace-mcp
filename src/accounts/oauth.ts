@@ -193,10 +193,12 @@ export async function runOAuthFlow(
   clientId: string,
   clientSecret: string,
   scopes: string[],
+  /** The account the consent page should preselect, when the request was built for one. */
+  loginHint?: string,
 ): Promise<OAuthResult> {
   const state = randomBytes(16).toString('hex');
 
-  const { code, redirectUri } = await listenForCallback(clientId, scopes, state);
+  const { code, redirectUri } = await listenForCallback(clientId, scopes, state, loginHint);
 
   // Exchange authorization code for tokens
   const tokenResponse = await fetch(GOOGLE_TOKEN_URL, {
@@ -286,6 +288,7 @@ function listenForCallback(
   clientId: string,
   scopes: string[],
   state: string,
+  loginHint: string | undefined,
 ): Promise<{ code: string; redirectUri: string }> {
   return new Promise((resolve, reject) => {
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -344,7 +347,7 @@ function listenForCallback(
 
       redirectUri = `http://127.0.0.1:${addr.port}/callback`;
 
-      const authUrl = buildAuthUrl(clientId, redirectUri, scopes, state);
+      const authUrl = buildAuthUrl(clientId, redirectUri, scopes, state, loginHint);
       process.stderr.write(`[google-workspace-mcp] OAuth: opening browser for consent\n`);
       openBrowser(authUrl);
     });
@@ -356,11 +359,19 @@ function listenForCallback(
   });
 }
 
-function buildAuthUrl(
+/**
+ * The consent page URL. Without `select_account`, Google signs in as whichever account the
+ * browser used last and shows no chooser, so a change for any other account could not be
+ * completed. `login_hint` preselects the account a change was built for; the person can
+ * still pick another, which the caller then refuses or accepts. `consent` makes Google
+ * return a refresh token every time.
+ */
+export function buildAuthUrl(
   clientId: string,
   redirectUri: string,
   scopes: string[],
   state: string,
+  loginHint?: string,
 ): string {
   const params = new URLSearchParams({
     client_id: clientId,
@@ -368,8 +379,9 @@ function buildAuthUrl(
     response_type: 'code',
     scope: scopes.join(' '),
     access_type: 'offline',
-    prompt: 'consent',
+    prompt: 'select_account consent',
     state,
+    ...(loginHint ? { login_hint: loginHint } : {}),
   });
   return `${GOOGLE_AUTH_URL}?${params.toString()}`;
 }
