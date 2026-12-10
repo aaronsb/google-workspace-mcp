@@ -110,6 +110,9 @@ operations:
       colorId:
         type: string
         description: "Event colour, a number from 1 to 11 (the Calendar API's event colours: 1 lavender, 2 sage, 3 grape, 4 flamingo, 5 banana, 6 tangerine, 7 peacock, 8 graphite, 9 blueberry, 10 basil, 11 tomato). Omit to use the calendar's default colour. `update` can change a colour but cannot remove one."
+      reminders:
+        type: string
+        description: "When Google reminds the owner of this event. A comma-separated list of up to 5 `method:minutes` entries, where method is popup or email and minutes (0 to 40320, four weeks) is how long before the start: `popup:10080,popup:2880,email:1440` is a popup a week and two days before and an email a day before. For an all-day event the minutes count back from midnight at the start of its first day. `default` uses the calendar's default reminders and `none` turns them all off. Omit it on `create` for the calendar's default; on `update`, omit it to leave the reminders as they are, or pass a list to REPLACE them. `get` shows an event's current reminders."
       recurrence:
         type: string
         description: "Repeat rule, RFC 5545, one line per line of the string: `RRULE:FREQ=WEEKLY;BYDAY=MO,WE`, optionally followed by `EXDATE:20260506T090000Z` lines for skipped days. A bare `FREQ=...` gets its RRULE: prefix. A TIMED event needs `timeZone` too. On `update`, what you pass REPLACES the whole rule list; omit it to leave the repeat as it is. `update` cannot remove a repeat rule."
@@ -208,6 +211,9 @@ operations:
       colorId:
         type: string
         description: "Event colour, a number from 1 to 11 (the Calendar API's event colours: 1 lavender, 2 sage, 3 grape, 4 flamingo, 5 banana, 6 tangerine, 7 peacock, 8 graphite, 9 blueberry, 10 basil, 11 tomato). Omit to use the calendar's default colour. `update` can change a colour but cannot remove one."
+      reminders:
+        type: string
+        description: "When Google reminds the owner of this event. A comma-separated list of up to 5 `method:minutes` entries, where method is popup or email and minutes (0 to 40320, four weeks) is how long before the start: `popup:10080,popup:2880,email:1440` is a popup a week and two days before and an email a day before. For an all-day event the minutes count back from midnight at the start of its first day. `default` uses the calendar's default reminders and `none` turns them all off. Omit it on `create` for the calendar's default; on `update`, omit it to leave the reminders as they are, or pass a list to REPLACE them. `get` shows an event's current reminders."
       recurrence:
         type: string
         description: "Repeat rule, RFC 5545, one line per line of the string: `RRULE:FREQ=WEEKLY;BYDAY=MO,WE`, optionally followed by `EXDATE:20260506T090000Z` lines for skipped days. A bare `FREQ=...` gets its RRULE: prefix. A TIMED event needs `timeZone` too. On `update`, what you pass REPLACES the whole rule list; omit it to leave the repeat as it is. `update` cannot remove a repeat rule."

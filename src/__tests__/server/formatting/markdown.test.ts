@@ -268,6 +268,20 @@ describe('formatEventList', () => {
 });
 
 describe('formatEventDetail', () => {
+  it('shows the reminder overrides an event has (#199)', () => {
+    const result = formatEventDetail({
+      summary: 'Dentist', start: { dateTime: '2026-05-04T09:00:00Z' }, end: { dateTime: '2026-05-04T09:30:00Z' },
+      reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 30 }, { method: 'email', minutes: 1500 }] },
+    });
+    expect(result.text).toContain('**Reminders:** popup 30 minutes before, email 25 hours before');
+  });
+
+  it('says when an event uses the calendar default reminders, and when it has none', () => {
+    const event = { summary: 'x', start: { dateTime: '2026-05-04T09:00:00Z' }, end: { dateTime: '2026-05-04T09:30:00Z' } };
+    expect(formatEventDetail({ ...event, reminders: { useDefault: true } }).text).toContain('**Reminders:** the calendar default');
+    expect(formatEventDetail({ ...event, reminders: { useDefault: false } }).text).toContain('**Reminders:** none');
+  });
+
   it('formats as prose with attendees and meet link', () => {
     const result = formatEventDetail({
       id: 'evt-1', summary: 'Meeting',

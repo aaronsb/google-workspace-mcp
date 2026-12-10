@@ -1,6 +1,6 @@
 /**
  * Event fields the Calendar API takes as-is but a model has to be told how to spell:
- * the colour id, the recurrence rule lines and the time zone.
+ * the colour id, the recurrence rule lines, the time zone and the reminders.
  */
 
 /**
@@ -9,6 +9,53 @@
  */
 export function isGiven(raw: unknown): boolean {
   return raw !== undefined && raw !== null && String(raw).trim() !== '';
+}
+
+/** An event's `reminders` field: the calendar's defaults, or the overrides that replace them. */
+export interface EventReminders {
+  useDefault: boolean;
+  overrides: Array<{ method: 'popup' | 'email'; minutes: number }>;
+}
+
+/** Google's limits on an event's reminder overrides. */
+const MAX_REMINDERS = 5;
+const MAX_REMINDER_MINUTES = 40320; // four weeks
+
+/**
+ * An event's `reminders`, from the one-string form the tool takes: `default` for the
+ * calendar's default reminders, `none` for no reminders, or a comma-separated list of
+ * `method:minutes` overrides such as `popup:10080,email:1440`, kept in the order given.
+ *
+ * The overrides are always sent, even empty: events.patch merges a nested object, so
+ * `{ useDefault: true }` alone would leave the event's old overrides in place.
+ */
+export function parseReminders(raw: unknown): EventReminders {
+  const value = String(raw).trim();
+  if (value.toLowerCase() === 'default') return { useDefault: true, overrides: [] };
+  if (value.toLowerCase() === 'none') return { useDefault: false, overrides: [] };
+  const entries = value.split(',').map((e) => e.trim()).filter(Boolean);
+  if (entries.length > MAX_REMINDERS) {
+    throw new Error(`reminders takes at most ${MAX_REMINDERS} overrides, the most Google allows on one event; got ${entries.length}`);
+  }
+  const overrides = entries.map((entry) => {
+    const match = /^([a-z]+):(.+)$/i.exec(entry);
+    if (!match) {
+      throw new Error(
+        `reminders must be "default", "none", or a comma-separated list of popup:MINUTES or email:MINUTES ` +
+        `(for example popup:10080,email:1440), got "${entry}"`,
+      );
+    }
+    const method = match[1].toLowerCase();
+    if (method !== 'popup' && method !== 'email') {
+      throw new Error(`a reminder's method must be popup or email, got "${match[1]}"`);
+    }
+    const minutes = Number(match[2]);
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > MAX_REMINDER_MINUTES) {
+      throw new Error(`a reminder's minutes must be a whole number between 0 and ${MAX_REMINDER_MINUTES} (four weeks), got "${match[2]}"`);
+    }
+    return { method: method as 'popup' | 'email', minutes };
+  });
+  return { useDefault: false, overrides };
 }
 
 /** An IANA time zone name, checked the way the runtime resolves it so a bad one is refused before Google sees it. */

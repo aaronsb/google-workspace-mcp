@@ -28,6 +28,32 @@ export interface HandlerResponse {
 
 import { sanitizeHtmlForAgent } from './html-sanitize.js';
 
+/** `1 week`, `2 days`, `25 hours`, `30 minutes`: the largest whole unit. */
+function reminderLead(minutes: number): string {
+  const units: Array<[number, string]> = [[10080, 'week'], [1440, 'day'], [60, 'hour']];
+  for (const [size, name] of units) {
+    if (minutes >= size && minutes % size === 0) {
+      const n = minutes / size;
+      return `${n} ${name}${n === 1 ? '' : 's'}`;
+    }
+  }
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
+/**
+ * An event's reminders as a person would say them: `popup 1 week before, email 1 day
+ * before`, `the calendar default`, or `none`. Undefined when the event carries no
+ * reminders field.
+ */
+export function describeReminders(reminders: unknown): string | undefined {
+  if (!reminders || typeof reminders !== 'object') return undefined;
+  const r = reminders as { useDefault?: unknown; overrides?: unknown };
+  if (r.useDefault === true) return 'the calendar default';
+  const overrides = Array.isArray(r.overrides) ? r.overrides as Array<{ method?: unknown; minutes?: unknown }> : [];
+  if (overrides.length === 0) return 'none';
+  return overrides.map((o) => `${String(o.method)} ${reminderLead(Number(o.minutes))} before`).join(', ');
+}
+
 export type EmailBodyFormat = 'plain' | 'html';
 
 /**
@@ -437,6 +463,8 @@ export function formatEventDetail(data: unknown): HandlerResponse {
   if (recurrence.length > 0) parts.push(`**Repeats:** ${recurrence.join('; ')}`);
   const colorId = event.colorId ? String(event.colorId) : undefined;
   if (colorId) parts.push(`**Colour:** ${colorId}`);
+  const reminders = describeReminders(event.reminders);
+  if (reminders) parts.push(`**Reminders:** ${reminders}`);
 
   if (attendees.length > 0) {
     parts.push('', '**Attendees:**');

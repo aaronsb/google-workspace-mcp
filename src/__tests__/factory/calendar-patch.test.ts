@@ -1212,6 +1212,82 @@ describe('calendarPatch', () => {
     });
   });
 
+  describe('reminders (#199)', () => {
+    // Without these an event got the calendar's default notification and nothing else.
+    const base = { summary: 'Dentist', start: '2026-05-04T09:00:00', end: '2026-05-04T09:30:00' };
+    const bodyOf = async (resource: string) =>
+      (await requestFor('calendar', resource, mockCall.mock.calls[0][2])).body!;
+
+    it('sends reminder overrides on create, in the order given', async () => {
+      mockCall.mockResolvedValue(calendarInsertResponse);
+      const res = await calendarPatch.customHandlers!.create(
+        { ...base, reminders: 'popup:10080, popup:2880, email:1440' }, 'user@test.com');
+      expect((await bodyOf('events.insert')).reminders).toEqual({
+        useDefault: false,
+        overrides: [
+          { method: 'popup', minutes: 10080 },
+          { method: 'popup', minutes: 2880 },
+          { method: 'email', minutes: 1440 },
+        ],
+      });
+      expect(res.text).toContain('**Reminders:** popup 1 week before, popup 2 days before, email 1 day before');
+    });
+
+    it('leaves reminders out of create when not given, so the calendar default applies', async () => {
+      mockCall.mockResolvedValue(calendarInsertResponse);
+      await calendarPatch.customHandlers!.create(base, 'user@test.com');
+      expect(await bodyOf('events.insert')).not.toHaveProperty('reminders');
+    });
+
+    it('returns an event to the calendar default with "default"', async () => {
+      mockCall.mockResolvedValue({ id: 'evt-1', summary: 'Dentist' });
+      await calendarPatch.customHandlers!.update({ eventId: 'evt-1', reminders: 'default' }, 'user@test.com');
+      // events.patch merges objects, so the overrides are cleared explicitly.
+      expect(await bodyOf('events.patch')).toEqual({ reminders: { useDefault: true, overrides: [] } });
+    });
+
+    it('turns every reminder off with "none"', async () => {
+      mockCall.mockResolvedValue({ id: 'evt-1', summary: 'Dentist' });
+      const res = await calendarPatch.customHandlers!.update({ eventId: 'evt-1', reminders: 'none' }, 'user@test.com');
+      expect(await bodyOf('events.patch')).toEqual({ reminders: { useDefault: false, overrides: [] } });
+      expect(res.text).toContain('Fields changed:** reminders');
+    });
+
+    it('replaces the overrides on update', async () => {
+      mockCall.mockResolvedValue({ id: 'evt-1', summary: 'Dentist' });
+      await calendarPatch.customHandlers!.update({ eventId: 'evt-1', reminders: 'email:60' }, 'user@test.com');
+      expect(await bodyOf('events.patch')).toEqual({
+        reminders: { useDefault: false, overrides: [{ method: 'email', minutes: 60 }] },
+      });
+    });
+
+    it.each([
+      ['sms:10', 'method must be popup or email'],
+      ['popup', 'popup:MINUTES'],
+      ['popup:-5', 'between 0 and 40320'],
+      ['popup:40321', 'between 0 and 40320'],
+      ['popup:1.5', 'between 0 and 40320'],
+      ['popup:1,popup:2,popup:3,popup:4,popup:5,popup:6', 'at most 5'],
+    ])('refuses reminders %j before calling Google', async (bad, message) => {
+      await expect(calendarPatch.customHandlers!.create({ ...base, reminders: bad }, 'user@test.com'))
+        .rejects.toThrow(message);
+      await expect(calendarPatch.customHandlers!.update({ eventId: 'evt-1', reminders: bad }, 'user@test.com'))
+        .rejects.toThrow(message);
+      expect(mockCall).not.toHaveBeenCalled();
+    });
+
+    it('names reminders in the nothing-to-change error', async () => {
+      await expect(calendarPatch.customHandlers!.update({ eventId: 'evt-1' }, 'user@test.com'))
+        .rejects.toThrow('reminders');
+    });
+
+    it('declares reminders on create and update in the manifest', () => {
+      const ops = loadManifest().services.calendar.operations;
+      expect(ops.create.params?.reminders?.type).toBe('string');
+      expect(ops.update.params?.reminders?.type).toBe('string');
+    });
+  });
+
   describe('event types', () => {
     // Out of office, focus time, working location and birthday events: Google fixes the type at
     // creation and refuses an event whose fixed fields are wrong. Asserted on what Google is sent.
