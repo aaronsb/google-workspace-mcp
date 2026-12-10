@@ -26,21 +26,25 @@ const store = vi.hoisted(() => ({
   registered: [] as string[],
 }));
 
+/** The file name a credential is stored under, as emailToSlug makes it. */
+const slug = vi.hoisted(() => (email: string) => email.replace(/@/g, '_at_').replace(/\./g, '_dot_'));
+
 vi.mock('../../../accounts/credentials.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../accounts/credentials.js')>();
   return {
     describeReadFailure: actual.describeReadFailure,
-    hasCredential: vi.fn(async (email: string) => store.creds.has(email)),
+    hasCredential: vi.fn(async (email: string) => [...store.creds.keys()].some(k => slug(k) === slug(email))),
     readCredential: vi.fn(async (email: string) => {
-      const cred = store.creds.get(email);
+      const cred = [...store.creds].find(([k]) => slug(k) === slug(email))?.[1];
       if (typeof cred === 'string') return JSON.parse(cred);
       if (!cred) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
       return cred;
     }),
     saveCredential: vi.fn(async (email: string, cred: unknown) => { store.creds.set(email, cred); return `/creds/${email}.json`; }),
-    readDisconnectedRecord: vi.fn(async (email: string) => store.records.get(email)),
+    readDisconnectedRecord: vi.fn(async (email: string) => [...store.records].find(([k]) => slug(k) === slug(email))?.[1]),
     // Credential files are named by the slug of the address as stored.
-    listCredentials: vi.fn(async () => [...store.creds.keys()].map(e => e.replace(/@/g, '_at_').replace(/\./g, '_dot_'))),
+    listCredentials: vi.fn(async () => [...store.creds.keys()].map(slug)),
+    listDisconnectedRecords: vi.fn(async () => [...store.records.keys()].map(slug)),
     removeDisconnectedRecord: vi.fn(async (email: string) => store.records.delete(email)),
   };
 });
@@ -168,6 +172,42 @@ describe('reconnecting an account this install holds', () => {
     expect([...requested()].sort()).toEqual([...BASE, `${G}gmail.readonly`, `${G}drive.readonly`].sort());
   });
 
+  it('refuses before the browser when the install holds no service and none is named', async () => {
+    // The person unticked every service when the account was added; an empty request
+    // would make Google refuse the consent page.
+    store.registered = ['a@test.com'];
+    store.creds.set('a@test.com', credential([...BASE]));
+
+    const err = await refusal(handleAccounts({ operation: 'authenticate', email: 'a@test.com' }));
+
+    expect(err.message).toContain('holds no service');
+    expect(err.message).toContain('"services"');
+    expect(mockFlow).not.toHaveBeenCalled();
+  });
+
+  it('keeps the stored spelling of a local part that contains _dot_', async () => {
+    // first_dot_last@ and first.last@ share a file name, so the address is not rebuilt from it.
+    store.creds.set('first_dot_last@corp.com', credential([...BASE, `${G}drive`]));
+    browserSignsInAs('first_dot_last@corp.com');
+
+    const result = await handleAccounts({ operation: 'scopes', email: 'First_dot_Last@corp.com', services: 'gmail' });
+
+    expect(result.refs.status).toBe('success');
+    expect(requested()).toContain(`${G}drive`);
+  });
+
+  it('finds a disconnected record without regard to case when the registry has no entry', async () => {
+    store.records.set('alice@example.com', {
+      type: 'disconnected', access: 'readwrite', stillAllowWrites: [],
+      scopes: [...BASE, `${G}drive`], disconnectedAt: '2026-12-01T00:00:00.000Z',
+    });
+    browserSignsInAs('alice@example.com');
+
+    await handleAccounts({ operation: 'authenticate', email: 'Alice@example.com' });
+
+    expect([...requested()].sort()).toEqual([...BASE, `${G}drive`].sort());
+  });
+
   it('finds a credential by its address without regard to case when the registry has no entry', async () => {
     store.creds.set('alice@example.com', credential([...BASE, `${G}gmail.modify`, `${G}drive`]));
     browserSignsInAs('alice@example.com');
@@ -211,6 +251,18 @@ describe('a credential that cannot say what it holds', () => {
 
     expect(result.refs.status).toBe('success');
     expect(result.text).toContain('What this install held before is unknown');
+  });
+
+  it('sees a held account stored under another spelling when adding an account', async () => {
+    store.registered = ['Alice@example.com'];
+    store.creds.set('Alice@example.com', credential([...BASE, `${G}gmail.readonly`]));
+    browserSignsInAs('alice@example.com');
+
+    const result = await handleAccounts({ operation: 'authenticate' });
+
+    expect(result.refs.status).toBe('error');
+    expect(result.text).toContain('already holds');
+    expect(store.creds.has('alice@example.com')).toBe(false);
   });
 
   it('refuses to replace such a credential when adding an account signs in as it', async () => {

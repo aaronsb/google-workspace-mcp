@@ -1,6 +1,6 @@
 import {
   readCredential, saveCredential, hasCredential, readDisconnectedRecord, removeDisconnectedRecord,
-  describeReadFailure, listCredentials,
+  describeReadFailure, listCredentials, listDisconnectedRecords,
 } from './credentials.js';
 import { credentialPath, emailToSlug } from '../executor/paths.js';
 import { runOAuthFlow, scopesForServices, ALL_SERVICES } from './oauth.js';
@@ -124,16 +124,41 @@ export type HeldGrant =
   | { state: 'none' };
 
 /**
- * The address this install's credential for `email` is stored under, matched without
- * regard to case, as mail systems match addresses. Undefined when there is none.
- * Credential files are named by the address as stored, so a spelling that differs only in
- * case would otherwise find nothing held.
+ * The spelling of `email` that this install's credential, or the record kept after Google
+ * refused it, is stored under, matched without regard to case, as mail systems match
+ * addresses. Undefined when there is none. Files are named by the address as stored, so a
+ * spelling that differs only in case would otherwise find nothing held.
+ *
+ * The address is rebuilt from the one given, taking each character's case from the file
+ * name, rather than decoded from the file name: `first_dot_last@` and `first.last@` share
+ * a file name, so decoding cannot tell them apart. Two files that differ only in case are
+ * refused rather than picked between.
  */
 export async function storedCredentialAddress(email: string): Promise<string | undefined> {
-  if (await hasCredential(email)) return email;
+  if (await hasCredential(email) || await readDisconnectedRecord(email)) return email;
   const wanted = emailToSlug(email).toLowerCase();
-  const slug = (await listCredentials()).find((s) => s.toLowerCase() === wanted);
-  return slug?.replace(/_at_/g, '@').replace(/_dot_/g, '.');
+  const matches = [...new Set([...await listCredentials(), ...await listDisconnectedRecords()])]
+    .filter((s) => s.toLowerCase() === wanted);
+  if (matches.length > 1) {
+    throw new Error(
+      `This server holds more than one credential for ${email}, spelled with different case (${matches.join(', ')}). ` +
+      `Remove the one that is not in use with manage_accounts {"operation":"remove","email":"<address>"}.`,
+    );
+  }
+  return matches.length === 1 ? withCaseOf(email, matches[0]) : undefined;
+}
+
+/** `email` with each character's case taken from `slug`, the file name emailToSlug made from it. */
+function withCaseOf(email: string, slug: string): string {
+  let out = '';
+  let i = 0;
+  for (const ch of email) {
+    if (ch === '@') { out += '@'; i += '_at_'.length; }
+    else if (ch === '.') { out += '.'; i += '_dot_'.length; }
+    else if (ch === '/' || ch === '\\') { out += ch; }      // emailToSlug drops these
+    else { out += slug[i] ?? ch; i += 1; }
+  }
+  return out;
 }
 
 /** The refusal for a grant change on a credential that cannot say what it holds. */
@@ -283,7 +308,7 @@ async function runOAuth(
     // install already holds, saving that set would change what it holds without anyone
     // asking: drop a service, or raise a read-only one to full access.
     if (!plannedFor) {
-      const held = await heldGrant(result.email);
+      const held = await heldGrant(await storedCredentialAddress(result.email) ?? result.email);
       if (held.state === 'unknown') {
         return {
           status: 'error',

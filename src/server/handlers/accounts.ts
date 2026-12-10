@@ -436,6 +436,13 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
       const held: HeldGrant = email ? await heldGrant(email) : { state: 'none' };
       if (email && held.state === 'unknown') throw unknownGrantRefusal(email, held, 'authenticate');
       if (email && held.state === 'held') {
+        if (held.levels.size === 0 && !services) {
+          // Google refuses a consent request that asks for nothing.
+          throw new Error(
+            `This install holds no service for ${email}, so there is nothing to reconnect. ` +
+            `Name the services to ask for: manage_accounts {"operation":"authenticate","email":"${email}","services":"gmail,calendar"}`,
+          );
+        }
         const plan = planGrant({
           held: held.levels, heldScopes: held.scopes,
           named: services ? services.split(',') : requestedAccess(params) ? [...held.levels.keys()] : [],

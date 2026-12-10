@@ -221,6 +221,16 @@ function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 }
 
+/** The file names (without .json) of the records kept for accounts Google refused. */
+export async function listDisconnectedRecords(): Promise<string[]> {
+  try {
+    const files = await fs.readdir(path.dirname(disconnectedRecordPath('x@x')));
+    return files.filter(f => f.endsWith('.json')).map(f => f.replace(/\.json$/, ''));
+  } catch {
+    return [];
+  }
+}
+
 export async function listCredentials(): Promise<string[]> {
   try {
     const dir = credentialsDir();

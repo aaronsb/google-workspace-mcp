@@ -20,7 +20,7 @@ vi.mock('../../accounts/credentials.js', async (importOriginal) => ({
 vi.mock('../../accounts/token-service.js');
 
 import { runOAuthFlow } from '../../accounts/oauth.js';
-import { hasCredential, readCredential, readDisconnectedRecord, saveCredential } from '../../accounts/credentials.js';
+import { hasCredential, readCredential, readDisconnectedRecord, saveCredential, listCredentials, listDisconnectedRecords } from '../../accounts/credentials.js';
 import { authenticateAccount, changeGrant, heldGrant } from '../../accounts/auth.js';
 import { planGrant } from '../../accounts/grant.js';
 
@@ -52,6 +52,9 @@ function browserSignsInAs(email: string) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // No other credential files: the case-insensitive lookup finds nothing to match.
+  vi.mocked(listCredentials).mockResolvedValue([]);
+  vi.mocked(listDisconnectedRecords).mockResolvedValue([]);
   mockSave.mockResolvedValue('/tmp/cred.json');
 });
 

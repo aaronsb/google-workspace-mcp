@@ -15,7 +15,7 @@ vi.mock('../../accounts/credentials.js');
 vi.mock('../../accounts/token-service.js');
 
 import { runOAuthFlow } from '../../accounts/oauth.js';
-import { saveCredential } from '../../accounts/credentials.js';
+import { saveCredential, listCredentials, listDisconnectedRecords } from '../../accounts/credentials.js';
 import { authenticateAccount } from '../../accounts/auth.js';
 
 const mockFlow = runOAuthFlow as MockedFunction<typeof runOAuthFlow>;
@@ -31,6 +31,9 @@ const READONLY_THREE = [
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // No other credential files: the case-insensitive lookup finds nothing to match.
+  vi.mocked(listCredentials).mockResolvedValue([]);
+  vi.mocked(listDisconnectedRecords).mockResolvedValue([]);
   mockSave.mockResolvedValue('/tmp/cred.json');
 });
 
