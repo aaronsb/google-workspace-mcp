@@ -119,3 +119,18 @@ describe('call() retry', () => {
     expect(setTimeout).toHaveBeenCalledWith(expect.any(Function), 2000);
   });
 });
+
+describe('call() timeout', () => {
+  it('hands fetch an abort signal so a stalled Google call cannot hang forever', async () => {
+    const seen: Array<AbortSignal | null | undefined> = [];
+    const impl = (async (_url: unknown, init?: RequestInit) => {
+      seen.push(init?.signal);
+      return new Response(JSON.stringify({ id: 'msg-1' }), { status: 200 });
+    }) as typeof fetch;
+
+    await call('gmail', 'users.messages.get', { userId: 'me', id: 'msg-1' },
+      { account: ACCOUNT, descriptor, fetchImpl: impl });
+
+    expect(seen[0]).toBeInstanceOf(AbortSignal);
+  });
+});
