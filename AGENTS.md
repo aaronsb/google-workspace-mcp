@@ -27,7 +27,7 @@ This file is the working loop for anyone changing the code, coding agents includ
 
 `make check` is the gate. It runs, in order: `typecheck`, `lint`, `check-gates`, `check-node-floor`, `check-doc-links`, `check-write-ops`, `test`, `build`, `smoke` and `smoke-orphan`. It needs no network and no Google account, and takes about 15 seconds on a developer machine. Run it before you push.
 
-CI (`.github/workflows/ci.yml`) runs the jobs `test`, `type-check`, `build`, `lint`, `orphan-exit`, `engines-floor` and `engines-floor-reject` on every pull request to main. The two engines jobs run the built server on Node 22.12.0, where it must start, and on Node 20.19.0, where it must refuse to start; `make check` cannot run them on a newer Node. `check-write-ops` runs in `make check` and in no CI job.
+CI (`.github/workflows/ci.yml`) runs the jobs `test`, `type-check`, `build`, `lint`, `orphan-exit`, `engines-floor` and `engines-floor-reject` on every pull request to main. The two engines jobs run the built server on Node 22.12.0, where it must start, and on Node 20.19.0, where it must refuse to start; `make check` cannot run them on a newer Node. A separate workflow, `.github/workflows/descriptor-drift.yml`, runs `npm run check-descriptor` every week and on pull requests that change the descriptor or its generator.
 
 While you work, run the narrower command for what you touched:
 

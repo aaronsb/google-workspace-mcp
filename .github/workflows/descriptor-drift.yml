@@ -1,0 +1,45 @@
+name: Descriptor drift
+
+# Regenerates src/google/descriptor.json from Google's Discovery documents and
+# fails if the result differs from the committed file (ADR-103).
+#
+# This is not a job in ci.yml because it reads Google over the network, and
+# Google's surface moves without a commit to this repository. A check that ran
+# only on pull requests would fail an unrelated change the week Google
+# published something, and would say nothing in a week with no pull requests.
+# So it runs on a schedule, and on the pull requests that change the descriptor
+# or its generator, where a stale descriptor is that pull request's to fix.
+#
+# When it fails: run `npm run generate-descriptor`, review the diff, then run
+# `npm run generate-api-surface` and `make coverage-update`, which read the
+# descriptor, and commit all of them.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'   # Mondays 06:17 UTC
+  workflow_dispatch:
+  pull_request:
+    branches: [ main, next ]
+    paths:
+      - 'src/google/descriptor.json'
+      - 'src/google/methods.ts'
+      - 'scripts/generate-descriptor.mjs'
+      - '.github/workflows/descriptor-drift.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: descriptor-drift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-descriptor:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    # The generator imports only Node built-ins, so it needs no `npm ci`.
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '24'
+    - run: npm run check-descriptor

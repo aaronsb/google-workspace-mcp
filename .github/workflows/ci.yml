@@ -26,6 +26,9 @@ jobs:
     # A relative link in the Markdown must point at a file that exists. CONTRIBUTING.md
     # once linked four documents that never did (#224).
     - run: node scripts/check-doc-links.mjs
+    # A POST/PUT/PATCH whose manifest entry exposes no body fields sends an empty
+    # body, which Google answers with a blank resource or a misleading 500.
+    - run: node scripts/check-write-ops.mjs
     - run: npm test
 
   type-check:
