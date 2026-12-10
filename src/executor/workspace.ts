@@ -19,7 +19,7 @@
 import { statSync, type Stats } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { dataDir, emailToSlug } from './paths.js';
+import { dataDir, emailToSlug, sharesSlug } from './paths.js';
 import { findRegisteredAccount } from '../accounts/registry.js';
 
 /** Folders the server creates are readable by their owner only. */
@@ -273,13 +273,10 @@ export function isAccountFolderName(name: string): boolean {
 
 /**
  * The folder name for an account: the slug its credential file is named by. An address
- * holding `/` or `\` (which emailToSlug drops), `_at_` or `_dot_` (which the slug spells
- * `@` and `.` with) is refused, because another address would get the same folder:
- * `a_dot_b@x.com` and `a.b@x.com` both make `a_dot_b_at_x_dot_com`. Case is ignored, as
- * the folder match ignores it.
+ * that would share its slug with another address (sharesSlug) is refused.
  */
 export function accountSlug(account: string): string {
-  if (/[/\\]|_at_|_dot_/iu.test(account)) {
+  if (sharesSlug(account)) {
     throw new Error(`"${account}" would share its workspace folder with another address`);
   }
   const slug = emailToSlug(account);
