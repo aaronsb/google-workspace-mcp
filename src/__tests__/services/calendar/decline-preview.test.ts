@@ -15,6 +15,7 @@ import { call } from '../../../google/client.js';
 import { calendarPatch } from '../../../services/calendar/patch.js';
 import { runAsToolCall } from '../../../server/call-context.js';
 import { loadManifest } from '../../../factory/generator.js';
+import { readOnly } from '../../../factory/safety.js';
 
 const mockCall = vi.mocked(call);
 const ACCOUNT = 'me@example.com';
@@ -38,21 +39,28 @@ const inNewWindow = [
   { id: 'gone-1', summary: 'Already declined', status: 'confirmed',
     start: { dateTime: '2027-03-02T15:00:00-06:00' }, end: { dateTime: '2027-03-02T16:00:00-06:00' },
     organizer: { email: 'carol@example.com' }, attendees: [{ email: ACCOUNT, self: true, responseStatus: 'declined' }] },
-  { id: 'ooo-1', summary: 'Away', status: 'confirmed',
-    start: { dateTime: '2027-03-01T09:00:00-06:00' }, end: { dateTime: '2027-03-01T17:00:00-06:00' } },
+  // The event itself, as an instance of a series: only the id check leaves it out.
+  { id: 'ooo-1_20270302', recurringEventId: 'ooo-1', summary: 'Away (instance)', status: 'confirmed',
+    start: { dateTime: '2027-03-02T09:00:00-06:00' }, end: { dateTime: '2027-03-02T17:00:00-06:00' },
+    organizer: { email: 'someone@example.com' }, attendees: [{ email: ACCOUNT, self: true, responseStatus: 'accepted' }] },
+  { id: 'ooo-1', summary: 'Away (itself)', status: 'confirmed',
+    start: { dateTime: '2027-03-01T09:00:00-06:00' }, end: { dateTime: '2027-03-01T17:00:00-06:00' },
+    organizer: { email: 'someone@example.com' }, attendees: [{ email: ACCOUNT, self: true, responseStatus: 'accepted' }] },
 ];
 
 function calendarHolds(event: Record<string, unknown>) {
   mockCall.mockImplementation(async (_service: string, resource: string) => {
     if (resource === 'events.get') return event;
     if (resource === 'events.list') return { items: inNewWindow };
-    if (resource === 'events.patch') return { id: event.id, summary: event.summary };
+    if (resource === 'events.patch' || resource === 'events.update') return { id: event.id, summary: event.summary };
+    if (resource === 'calendars.get') return { id: 'primary', timeZone: 'America/Chicago' };
     throw new Error(`unexpected ${resource}`);
   });
 }
 
 const move = { eventId: 'ooo-1', start: '2027-03-02T09:00:00-06:00', end: '2027-03-02T17:00:00-06:00' };
-const patched = () => mockCall.mock.calls.filter((c) => c[1] === 'events.patch');
+/** Every write the handler sent: events.patch, or the events.update that removes a Meet link. */
+const patched = () => mockCall.mock.calls.filter((c) => c[1] === 'events.patch' || c[1] === 'events.update');
 const update = (params: Record<string, unknown>) => runAsToolCall(() => calendarPatch.customHandlers!.update(params, ACCOUNT));
 const preview = (params: Record<string, unknown>) => runAsToolCall(() => calendarPatch.customHandlers!.previewUpdate(params, ACCOUNT));
 
@@ -113,6 +121,32 @@ describe('update on an event that declines conflicting invitations', () => {
     expect(patched()).toEqual([]);
   });
 
+  it.each([
+    ['a repeat rule alone', { eventId: 'ooo-1', recurrence: 'RRULE:FREQ=DAILY', timeZone: 'America/Chicago' }],
+    ['a time zone alone', { eventId: 'ooo-1', timeZone: 'Europe/Amsterdam' }],
+    ['a conversion to all-day', { eventId: 'ooo-1', start: '2027-03-02', end: '2027-03-02', allDay: true }],
+    ['a move that also removes the Meet link', { ...move, meet: false }],
+  ])('refuses %s without a preview', async (_label, params) => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    const res = await update(params);
+
+    expect(res.refs.blocked).toBe(true);
+    expect(patched()).toEqual([]);
+  });
+
+  it("refuses a token previewed before the event's decline mode changed", async () => {
+    // Previewed while it declined only new invitations, which lists nothing; then switched in Calendar.
+    calendarHolds(away('declineOnlyNewConflictingInvitations'));
+    const previewed = await preview(move);
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    const res = await update({ ...move, previewToken: previewed.refs.previewToken });
+
+    expect(res.refs.blocked).toBe(true);
+    expect(patched()).toEqual([]);
+  });
+
   it('gates a focus-time event the same way', async () => {
     calendarHolds({
       ...away('declineOnlyNewConflictingInvitations'), eventType: 'focusTime', outOfOfficeProperties: undefined,
@@ -165,6 +199,54 @@ describe('previewUpdate', () => {
     expect(patched()).toEqual([]);
     const listed = mockCall.mock.calls.find((c) => c[1] === 'events.list')![2];
     expect(listed).toMatchObject({ timeMin: move.start, timeMax: move.end, singleEvents: true });
+  });
+
+  it('lists the window in absolute time when the move is given in local time and a zone', async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    await preview({ eventId: 'ooo-1', start: '2027-03-02T09:00:00', end: '2027-03-02T17:00:00', timeZone: 'America/Chicago' });
+
+    const listed = mockCall.mock.calls.find((c) => c[1] === 'events.list')![2];
+    // Google's events.list requires an offset; 09:00 in Chicago in March 2027 is 15:00 UTC.
+    expect(listed).toMatchObject({ timeMin: '2027-03-02T15:00:00.000Z', timeMax: '2027-03-02T23:00:00.000Z' });
+  });
+
+  it("falls back to the calendar's zone for a local time when neither the change nor the event names one", async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    await preview({ eventId: 'ooo-1', start: '2027-03-02T09:00:00', end: '2027-03-02T17:00:00' });
+
+    const listed = mockCall.mock.calls.find((c) => c[1] === 'events.list')![2];
+    expect(listed).toMatchObject({ timeMin: '2027-03-02T15:00:00.000Z' });
+  });
+
+  it('does not count or deny declines for a repeat rule change, which it cannot enumerate', async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    const res = await preview({ eventId: 'ooo-1', recurrence: 'RRULE:FREQ=DAILY', timeZone: 'America/Chicago' });
+
+    expect(res.text).toContain('cannot list');
+    expect(res.text).not.toContain('nothing is declined');
+    expect(res.refs.wouldDecline).toBeUndefined();
+    expect(typeof res.refs.previewToken).toBe('string');
+    expect(mockCall.mock.calls.some((c) => c[1] === 'events.list')).toBe(false);
+  });
+
+  it('does not claim "at least 0" when a full first page holds nothing it would decline', async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+    const base = mockCall.getMockImplementation()!;
+    mockCall.mockImplementation(async (...args: Parameters<typeof base>) =>
+      args[1] === 'events.list' ? { items: [], nextPageToken: 'more' } : base(...args));
+
+    const res = await preview(move);
+
+    expect(res.text).not.toContain('at least 0');
+    expect(res.text).toContain('did not check');
+  });
+
+  it('is allowed under the read-only safety policy, since it only reads', () => {
+    expect(readOnly.evaluate([], { operation: 'previewUpdate', account: ACCOUNT, params: {} } as never, 'calendar', undefined as never))
+      .toEqual({ action: 'allow' });
   });
 
   it('says no existing meeting is declined for an event that declines only new invitations', async () => {

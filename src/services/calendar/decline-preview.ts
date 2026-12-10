@@ -62,16 +62,25 @@ async function gateFor(plan: UpdatePlan, account: string): Promise<Gated | undef
   return mode ? { event, mode } : undefined;
 }
 
+/** The decline message the event sends with each decline, when it has one. */
+function declineMessageOf(event: Record<string, unknown>): string | undefined {
+  const props = (event.outOfOfficeProperties ?? event.focusTimeProperties) as Record<string, unknown> | undefined;
+  return typeof props?.declineMessage === 'string' && props.declineMessage ? props.declineMessage : undefined;
+}
+
 /**
- * What the token binds: the event, its timing as stored, and the change. A Meet link's
- * request id is made fresh for each call, so it is left out.
+ * What the token binds: the event, its timing and decline settings as stored, and the
+ * change. A mode or message changed in Calendar after the preview voids it, because the
+ * preview described the old one. A Meet link's request id is made fresh for each call, so it
+ * is left out.
  */
-function payload(plan: UpdatePlan, event: Record<string, unknown>): unknown {
+function payload(plan: UpdatePlan, gated: Gated): unknown {
   const { conferenceData: _meet, ...change } = plan.body;
+  const { event, mode } = gated;
   return {
     calendarId: plan.calendarId,
     eventId: plan.eventId,
-    before: { start: event.start, end: event.end, recurrence: event.recurrence },
+    before: { start: event.start, end: event.end, recurrence: event.recurrence, mode, message: declineMessageOf(event) },
     change,
   };
 }
@@ -82,7 +91,7 @@ export async function retimeRefusal(
 ): Promise<HandlerResponse | undefined> {
   const gated = await gateFor(plan, account);
   if (!gated) return undefined;
-  const check = checkPreviewToken(previewToken, RETIME_KIND, account, payload(plan, gated.event));
+  const check = checkPreviewToken(previewToken, RETIME_KIND, account, payload(plan, gated));
   if (check.ok) return undefined;
   return {
     text: `**Not changed.** ${describeTokenFailure(check, 'update', 'previewUpdate', GATED_BECAUSE)}`,
@@ -96,6 +105,42 @@ function when(value: unknown): string | undefined {
   if (typeof v?.dateTime === 'string') return v.dateTime;
   if (typeof v?.date === 'string') return v.date;
   return undefined;
+}
+
+/** The zone a start or end names, when it names one. */
+function zoneOf(value: unknown): string | undefined {
+  const zone = (value as { timeZone?: unknown } | undefined)?.timeZone;
+  return typeof zone === 'string' && zone ? zone : undefined;
+}
+
+/** Minutes `zone` is ahead of UTC at the instant `utcMs`. */
+function offsetMinutes(zone: string, utcMs: number): number {
+  const name = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })
+    .formatToParts(new Date(utcMs)).find((p) => p.type === 'timeZoneName')?.value ?? 'GMT';
+  const m = /GMT([+-])(\d{2}):(\d{2})/.exec(name);
+  return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+}
+
+/**
+ * A start or end as an absolute RFC 3339 instant, which events.list requires for timeMin and
+ * timeMax. A value with an offset is kept; a local time, or a date (midnight), is read in
+ * `zone`, the zone the event's times are in.
+ */
+function instant(value: string, zone: string): string {
+  if (/[zZ]$|[+-]\d{2}:\d{2}$/.test(value)) return value;
+  const local = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value;
+  const asUtc = Date.parse(`${local}Z`);
+  // Two passes settle the offset on either side of a daylight-saving change.
+  const first = asUtc - offsetMinutes(zone, asUtc) * 60_000;
+  return new Date(asUtc - offsetMinutes(zone, first) * 60_000).toISOString();
+}
+
+/** The zone the event's times are read in: the change's, the event's, else its calendar's. */
+async function zoneFor(plan: UpdatePlan, event: Record<string, unknown>, account: string): Promise<string> {
+  const named = zoneOf(plan.body.start) ?? zoneOf(plan.body.end) ?? zoneOf(event.start) ?? zoneOf(event.end);
+  if (named) return named;
+  const calendar = await call('calendar', 'calendars.get', { calendarId: plan.calendarId }, { account }) as { timeZone?: string };
+  return calendar.timeZone ?? 'UTC';
 }
 
 /** Google's own limit on one page of events.list. */
@@ -124,8 +169,7 @@ export async function previewRetime(plan: UpdatePlan, account: string): Promise<
     };
   }
   const { event, mode } = gated;
-  const props = (event.outOfOfficeProperties ?? event.focusTimeProperties) as Record<string, unknown> | undefined;
-  const message = typeof props?.declineMessage === 'string' && props.declineMessage ? props.declineMessage : undefined;
+  const message = declineMessageOf(event);
   const newStart = when(plan.body.start) ?? when(event.start);
   const newEnd = when(plan.body.end) ?? when(event.end);
 
@@ -141,18 +185,30 @@ export async function previewRetime(plan: UpdatePlan, account: string): Promise<
     lines.push(`**Repeat rule after:** ${(plan.body.recurrence as string[]).join('; ')}`);
   }
 
-  let declined: Array<Record<string, unknown>> = [];
+  let declined: Array<Record<string, unknown>> | undefined;
   let more = false;
-  if (mode === 'declineAllConflictingInvitations' && newStart && newEnd) {
+  lines.push('');
+  if (mode === 'declineOnlyNewConflictingInvitations') {
+    declined = [];
+    lines.push('No meeting already on the calendar is declined; invitations that arrive later for the new window will be.');
+  } else if (plan.body.recurrence !== undefined) {
+    // The new occurrences are where Google declines, and they are not on the calendar yet.
+    lines.push(
+      'Google will decline the invitations that overlap any occurrence under the new rule, and send your decline to ' +
+      'each organizer. This preview cannot list them: the new occurrences do not exist until the change is made.',
+    );
+  } else if (newStart && newEnd) {
+    const zone = await zoneFor(plan, event, account);
     const listed = await call('calendar', 'events.list', {
-      calendarId: plan.calendarId, timeMin: newStart, timeMax: newEnd,
+      calendarId: plan.calendarId, timeMin: instant(newStart, zone), timeMax: instant(newEnd, zone),
       singleEvents: true, orderBy: 'startTime', maxResults: MAX_LISTED,
     }, { account }) as { items?: Array<Record<string, unknown>>; nextPageToken?: string };
     declined = wouldBeDeclined(listed.items ?? [], plan.eventId);
     more = Boolean(listed.nextPageToken);
-    lines.push('');
-    if (declined.length === 0 && !more) {
-      lines.push('No invitation overlaps the new window, so nothing is declined now. Invitations that arrive later for that window will be.');
+    if (declined.length === 0) {
+      lines.push(more
+        ? `None of the first ${MAX_LISTED} events in the new window is an invitation Google would decline; the window holds more, which this preview did not check.`
+        : 'No invitation overlaps the new window, so nothing is declined now. Invitations that arrive later for that window will be.');
     } else {
       lines.push(
         `Google will decline ${more ? 'at least ' : ''}${declined.length} invitation${declined.length === 1 ? '' : 's'} ` +
@@ -165,20 +221,15 @@ export async function previewRetime(plan: UpdatePlan, account: string): Promise<
       if (declined.length > SHOWN) lines.push(`- …and ${declined.length - SHOWN} more`);
       if (more) lines.push(`The window holds more than ${MAX_LISTED} events, so this list stops before the end.`);
     }
-    if (plan.body.recurrence !== undefined) {
-      lines.push('These are the conflicts of the first occurrence; later occurrences decline their own conflicts too.');
-    }
-  } else {
-    lines.push('', 'No meeting already on the calendar is declined; invitations that arrive later for the new window will be.');
   }
 
-  const previewToken = mintPreviewToken(RETIME_KIND, account, payload(plan, event));
+  const previewToken = mintPreviewToken(RETIME_KIND, account, payload(plan, gated));
   lines.push('', 'To make this change, call `update` with the same parameters and previewToken:', `\`${previewToken}\``);
   return {
     text: lines.join('\n'),
     refs: {
       eventId: plan.eventId, calendarId: plan.calendarId, previewNeeded: true, autoDeclineMode: mode,
-      wouldDecline: declined.length, ...(more ? { wouldDeclineAtLeast: true } : {}), previewToken,
+      ...(declined ? { wouldDecline: declined.length } : {}), ...(more ? { wouldDeclineAtLeast: true } : {}), previewToken,
     },
   };
 }
