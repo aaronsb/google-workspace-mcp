@@ -268,6 +268,25 @@ describe('formatEventList', () => {
 });
 
 describe('formatEventDetail', () => {
+  // events.get returns a deleted event with status "cancelled" rather than a 404 (#269). It
+  // rendered as a live event, so a check with `get` before acting on it was misled.
+  it('says plainly when the event was deleted', () => {
+    const result = formatEventDetail({
+      id: 'gone-1', status: 'cancelled', summary: 'Away', eventType: 'outOfOffice',
+      start: { dateTime: '2027-03-06T06:00:00-06:00' }, end: { dateTime: '2027-03-06T07:00:00-06:00' },
+    });
+    expect(result.text.split('\n').slice(0, 3).join('\n')).toContain('This event was deleted');
+    expect(result.refs.status).toBe('cancelled');
+  });
+
+  it('says nothing about deletion for a live event', () => {
+    const result = formatEventDetail({
+      id: 'ev-1', status: 'confirmed', summary: 'Standup',
+      start: { dateTime: '2027-03-06T09:00:00-06:00' }, end: { dateTime: '2027-03-06T09:15:00-06:00' },
+    });
+    expect(result.text).not.toContain('deleted');
+  });
+
   it('shows the reminder overrides an event has (#199)', () => {
     const result = formatEventDetail({
       summary: 'Dentist', start: { dateTime: '2026-05-04T09:00:00Z' }, end: { dateTime: '2026-05-04T09:30:00Z' },
