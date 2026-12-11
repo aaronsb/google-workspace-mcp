@@ -57,8 +57,8 @@ vi.mock('../../../accounts/registry.js', async () => {
       const match = store.registered.find(e => e === email) ?? store.registered.find(e => e.toLowerCase() === email.toLowerCase());
       return match ? { email: match, category: 'personal' } : undefined;
     }),
-    authenticateAndAddAccount: vi.fn(async (id: string, secret: string, _c: string, _d: string, access: 'read' | 'readwrite', services?: string) =>
-      authenticateAccount(id, secret, access, services)),
+    authenticateAndAddAccount: vi.fn(async (id: string, secret: string, _c: string, _d: string, access: 'read' | 'readwrite', services?: string, loginHint?: string) =>
+      authenticateAccount(id, secret, access, services, loginHint)),
   };
 });
 
@@ -299,6 +299,16 @@ describe('a credential that cannot say what it holds', () => {
     await expect(handleAccounts({ operation: 'authenticate', email: 'a@test.com', services: 'gmail' }))
       .rejects.toThrow(/does not record which services it holds/);
     expect(mockFlow).not.toHaveBeenCalled();
+  });
+});
+
+describe('adding an account', () => {
+  it('preselects the address given on the consent page', async () => {
+    browserSignsInAs('new@test.com');
+
+    await handleAccounts({ operation: 'authenticate', email: 'new@test.com' });
+
+    expect(mockFlow.mock.calls.at(-1)![3]).toBe('new@test.com');
   });
 });
 

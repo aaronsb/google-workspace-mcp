@@ -250,6 +250,18 @@ describe('adding an account', () => {
 
     expect((await authenticateAccount('id', 'secret')).status).toBe('success');
   });
+
+  it('preselects the address it was given, and still accepts the account the person chooses', async () => {
+    // A hint, not a plan: adding an account takes whichever account signs in.
+    holds({});
+    browserSignsInAs('other@test.com');
+
+    const result = await authenticateAccount('id', 'secret', 'readwrite', 'gmail', 'new@test.com');
+
+    expect(mockFlow.mock.calls[0][3]).toBe('new@test.com');
+    expect(result.status).toBe('success');
+    expect(mockSave.mock.calls[0][0]).toBe('other@test.com');
+  });
 });
 
 // Credential files are named by emailToSlug, which spells `.` as `_dot_` and `@` as `_at_`,

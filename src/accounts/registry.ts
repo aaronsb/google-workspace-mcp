@@ -112,8 +112,10 @@ export async function authenticateAndAddAccount(
   description?: string,
   access: AccessLevel = 'readwrite',
   services?: string,
+  /** The address the consent page preselects. */
+  loginHint?: string,
 ): Promise<AuthResult> {
-  const result = await authenticateAccount(clientId, clientSecret, access, services);
+  const result = await authenticateAccount(clientId, clientSecret, access, services, loginHint);
 
   if (result.status === 'success' && result.account) {
     const existing = await getAccount(result.account);

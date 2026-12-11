@@ -480,7 +480,8 @@ export async function handleAccounts(params: Record<string, unknown>): Promise<H
         category as 'personal' | 'work' | 'other',
         description,
         access,
-        ...(services ? [services] : []),
+        services,
+        email,
       );
       const grantNote = result.stillAllowWrites?.length
         ? `\n\n> Read-only was requested. ${result.stillAllowWrites.join(', ')} had no read-only option and can still be changed by this account.`
