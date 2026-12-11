@@ -17,7 +17,7 @@ import { formatEventList, formatEventDetail, eventTypeLabel, describeReminders }
 import { requireString, optionalString } from '../../server/handlers/validate.js';
 import { allDayDate, exclusiveEndDate, allDayRange } from './dates.js';
 import { eventColorId, parseRecurrence, parseReminders, isGiven, validTimeZone } from './event-fields.js';
-import { eventTypeParam, refuseTypedQuickAdd, typedEventFields, typedEventUpdate } from './event-types.js';
+import { birthdayRule, eventTypeParam, refuseTypedQuickAdd, typedEventFields, typedEventUpdate } from './event-types.js';
 import { previewRetime, retimeRefusal, type UpdatePlan } from './decline-preview.js';
 import type { ServicePatch, PatchContext } from '../../factory/types.js';
 import type { HandlerResponse } from '../../server/formatting/markdown.js';
@@ -383,6 +383,15 @@ async function planUpdate(params: Record<string, unknown>, account: string): Pro
     body.end = allDay
       ? { date: exclusiveEndDate(String(startValue ?? endValue), String(endValue)), dateTime: null }
       : { dateTime: String(endValue), date: null };
+  }
+
+  // A birthday's yearly rule follows its date, and Google keeps a stale one without a word when
+  // the birthday moves off 29 February, so a move sets the rule for the new date. The event is
+  // read for it once; the decline gate reuses the read.
+  const newDate = (body.start as { date?: unknown } | undefined)?.date;
+  if (typeof newDate === 'string' && !recurrence) {
+    existing ??= await call('calendar', 'events.get', { calendarId, eventId }, { account }) as Record<string, unknown>;
+    if (existing.eventType === 'birthday') body.recurrence = [birthdayRule(newDate)];
   }
 
   // The event's shape once this update lands. With no start or end given it is the shape on record.
