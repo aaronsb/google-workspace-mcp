@@ -91,12 +91,12 @@ describe('registry', () => {
   });
 
   describe('authenticateAndAddAccount', () => {
-    it('forwards services to authenticateAccount as the fourth argument', async () => {
+    it('forwards services and the address to preselect to authenticateAccount', async () => {
       (authenticateAccount as Mock).mockResolvedValue({ status: 'error', error: 'cancelled' });
 
-      await authenticateAndAddAccount('id', 'secret', 'personal', undefined, 'read', 'gmail,drive');
+      await authenticateAndAddAccount('id', 'secret', 'personal', undefined, 'read', 'gmail,drive', 'new@test.com');
 
-      expect(authenticateAccount).toHaveBeenCalledWith('id', 'secret', 'read', 'gmail,drive');
+      expect(authenticateAccount).toHaveBeenCalledWith('id', 'secret', 'read', 'gmail,drive', 'new@test.com');
     });
   });
 });

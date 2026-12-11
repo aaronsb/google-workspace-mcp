@@ -182,7 +182,7 @@ Two hundred messages trashed in one round trip instead of two hundred. This is n
 
 ## Ask for what's missing
 
-This server exposes **95 operations**, reaching 79 of the **257 methods** Google publishes across those eight APIs. It is a curated subset on purpose: an agent has to *choose* among these, and every method it must weigh is one it can pick wrongly. A tool with 257 operations isn't more capable than one with 95 — it's harder to use correctly.
+This server exposes a curated subset of the methods Google publishes across those eight APIs; [API surface](docs/api-surface.md) lists which ones, with the current counts. It is a subset on purpose: an agent has to *choose* among these, and every method it must weigh is one it can pick wrongly. A tool that exposes every method isn't more capable than one that exposes the ones an agent needs — it's harder to use correctly.
 
 But that judgement was made without you.
 

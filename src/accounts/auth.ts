@@ -79,9 +79,11 @@ export async function authenticateAccount(
   clientSecret: string,
   access: AccessLevel = 'readwrite',
   services: string = ALL_SERVICES,
+  /** The address the consent page preselects; whichever account the person chooses is added. */
+  loginHint?: string,
 ): Promise<AuthResult> {
   const { scopes, stillAllowWrites } = scopesForServices(services, access);
-  const result = await runOAuth(clientId, clientSecret, scopes, access, stillAllowWrites);
+  const result = await runOAuth(clientId, clientSecret, scopes, access, stillAllowWrites, undefined, loginHint);
   return { ...result, access, stillAllowWrites };
 }
 
@@ -281,9 +283,11 @@ async function runOAuth(
   stillAllowWrites: string[] = [],
   /** The account the request was planned for; absent when adding an account. */
   plannedFor?: string,
+  /** When adding an account, the address to preselect. A planned account is preselected too. */
+  loginHint?: string,
 ): Promise<AuthResult> {
   try {
-    const result = await runOAuthFlow(clientId, clientSecret, scopes, plannedFor);
+    const result = await runOAuthFlow(clientId, clientSecret, scopes, plannedFor ?? loginHint);
 
     // Credential files are named by the address's slug, and this address would share its
     // file with another account's, so saving it could overwrite that one (#249).

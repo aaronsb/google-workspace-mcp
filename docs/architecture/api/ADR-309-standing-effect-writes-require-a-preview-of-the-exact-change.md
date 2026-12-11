@@ -118,6 +118,8 @@ Added 2026-12-10, when event types (#261) came in. An out-of-office or focus-tim
 - A repeat rule change gives no list and no count: the new occurrences, where Google declines, do not exist until the change is made, and the preview says so.
 - The window is listed in absolute time. A local time, or an all-day date, is read in the zone the change names, else the event's, else its calendar's.
 - `update` reads the event once whenever a change moves its timing, to learn whether it declines anything.
+- Under the `draft-only-email` safety policy, a gated change is refused in either mode, and `previewUpdate` says so without minting a token: Google mails each decline to an organizer, as a forwarding filter would forward, and filters that forward are blocked under that policy.
+- A deleted event, which `events.get` still returns with status `cancelled`, is refused rather than previewed.
 - `create` makes out-of-office and focus-time events with `declineNone` only. Offering the declining modes on create would need a preview of its own, and is not offered.
 
 ## Consequences

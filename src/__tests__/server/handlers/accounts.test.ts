@@ -365,7 +365,7 @@ describe('handleAccounts', () => {
 
     it('defaults to full access, so an existing caller is unaffected', async () => {
       await handleAccounts({ operation: 'authenticate' });
-      expect(mockAuthAdd).toHaveBeenCalledWith('test-id', 'test-secret', 'personal', undefined, 'readwrite');
+      expect(mockAuthAdd).toHaveBeenCalledWith('test-id', 'test-secret', 'personal', undefined, 'readwrite', undefined, undefined);
     });
 
     it('changes the grant of an account this install holds the way scopes does, keeping what it holds', async () => {
@@ -392,12 +392,12 @@ describe('handleAccounts', () => {
 
     it('passes services through to narrow the first grant', async () => {
       await handleAccounts({ operation: 'authenticate', access: 'read', services: 'gmail,drive,calendar' });
-      expect(mockAuthAdd).toHaveBeenCalledWith('test-id', 'test-secret', 'personal', undefined, 'read', 'gmail,drive,calendar');
+      expect(mockAuthAdd).toHaveBeenCalledWith('test-id', 'test-secret', 'personal', undefined, 'read', 'gmail,drive,calendar', undefined);
     });
 
     it('passes read through when asked', async () => {
       const result = await handleAccounts({ operation: 'authenticate', access: 'read' });
-      expect(mockAuthAdd).toHaveBeenCalledWith('test-id', 'test-secret', 'personal', undefined, 'read');
+      expect(mockAuthAdd).toHaveBeenCalledWith('test-id', 'test-secret', 'personal', undefined, 'read', undefined, undefined);
       expect(result.text).toContain('read-only');
     });
 
