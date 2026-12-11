@@ -1,6 +1,6 @@
 {
   "apiSurface": "google-discovery (calendar/v3, docs/v1, drive/v3, gmail/v1, meet/v2, people/v1, sheets/v4, tasks/v1)",
-  "generatedAt": "2026-12-10T20:52:26.820Z",
+  "generatedAt": "2026-12-11T01:36:28.264Z",
   "services": {
     "calendar": {
       "operations": {
@@ -92,8 +92,7 @@
           "status": "covered",
           "params": {
             "alwaysIncludeEmail": "gap",
-            "maxAttendees": "gap",
-            "timeZone": "gap"
+            "maxAttendees": "gap"
           }
         },
         "events.import": {
@@ -109,7 +108,6 @@
           "status": "covered",
           "params": {
             "alwaysIncludeEmail": "gap",
-            "eventTypes": "gap",
             "iCalUID": "gap",
             "maxAttendees": "gap",
             "orderBy": "gap",
