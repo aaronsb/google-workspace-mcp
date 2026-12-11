@@ -447,9 +447,13 @@ export function formatEventDetail(data: unknown): HandlerResponse {
         .find(e => e.entryPointType === 'video')?.uri as string | undefined
     : undefined;
 
+  // events.get answers for a deleted event too, with status "cancelled" (#269). Say so first,
+  // or the rest reads as a live event.
+  const deleted = event.status === 'cancelled';
   const parts: string[] = [
     `## ${summary}`,
     '',
+    ...(deleted ? ['**This event was deleted.** What follows is what it was; it is no longer on the calendar.', ''] : []),
     `**When:** ${isAllDay(event.start) ? formatAllDayRange(start, end) : formatTimeRange(start, end)}`,
   ];
 
@@ -492,6 +496,7 @@ export function formatEventDetail(data: unknown): HandlerResponse {
       meetLink,
       ...(recurrence.length > 0 ? { recurrence } : {}),
       ...(colorId ? { colorId } : {}),
+      ...(deleted ? { status: 'cancelled' } : {}),
     },
   };
 }
