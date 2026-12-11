@@ -7,7 +7,7 @@
  * sees. `previewUpdate` lists those meetings and mints the token; `update` refuses the move
  * without it. Every other update runs as before.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../google/client.js');
 
@@ -15,7 +15,7 @@ import { call } from '../../../google/client.js';
 import { calendarPatch } from '../../../services/calendar/patch.js';
 import { runAsToolCall } from '../../../server/call-context.js';
 import { loadManifest } from '../../../factory/generator.js';
-import { readOnly } from '../../../factory/safety.js';
+import { configurePolicies, draftOnlyEmail, readOnly } from '../../../factory/safety.js';
 
 const mockCall = vi.mocked(call);
 const ACCOUNT = 'me@example.com';
@@ -180,6 +180,58 @@ describe('update on an event that declines conflicting invitations', () => {
 
     expect((await update(move)).refs.blocked).toBeUndefined();
     expect(patched()).toHaveLength(1);
+  });
+});
+
+// Google mails each decline to the meeting's organizer, and sendUpdates does not govern it, so
+// under draft-only-email the move is refused outright, as a forwarding filter is (ADR-309).
+describe('under the draft-only-email policy', () => {
+  beforeEach(() => configurePolicies([draftOnlyEmail]));
+  afterEach(() => configurePolicies([]));
+
+  it.each(['declineAllConflictingInvitations', 'declineOnlyNewConflictingInvitations'])(
+    'refuses a move of an event that is set to %s, even with a token', async (mode) => {
+      calendarHolds(away(mode));
+      configurePolicies([]);
+      const previewed = await preview(move);
+      configurePolicies([draftOnlyEmail]);
+
+      const res = await update({ ...move, previewToken: previewed.refs.previewToken });
+
+      expect(res.refs.blocked).toBe(true);
+      expect(res.text).toContain('draft-only-email');
+      expect(patched()).toEqual([]);
+    });
+
+  it('says so in the preview, and mints no token', async () => {
+    calendarHolds(away('declineAllConflictingInvitations'));
+
+    const res = await preview(move);
+
+    expect(res.text).toContain('draft-only-email');
+    expect(res.refs.previewToken).toBeUndefined();
+  });
+
+  it('still lets an ordinary move through', async () => {
+    calendarHolds(away('declineNone'));
+
+    expect((await update(move)).refs.blocked).toBeUndefined();
+  });
+});
+
+describe('a deleted event', () => {
+  // events.get answers for a deleted event with status "cancelled" (#269).
+  it('is refused, not previewed as live', async () => {
+    calendarHolds(away('declineAllConflictingInvitations', { status: 'cancelled' }));
+
+    const previewed = await preview(move);
+    const res = await update(move);
+
+    expect(previewed.text).toContain('This event was deleted');
+    expect(previewed.refs.previewToken).toBeUndefined();
+    expect(res.refs.blocked).toBe(true);
+    expect(res.text).toContain('This event was deleted');
+    expect(patched()).toEqual([]);
   });
 });
 

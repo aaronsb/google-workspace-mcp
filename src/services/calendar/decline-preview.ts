@@ -14,6 +14,7 @@
 
 import { call } from '../../google/client.js';
 import { checkPreviewToken, describeTokenFailure, mintPreviewToken } from '../../server/preview-gate.js';
+import { getActivePolicies } from '../../factory/safety.js';
 import type { HandlerResponse } from '../../server/formatting/markdown.js';
 
 export const RETIME_KIND = 'calendar.event.retime';
@@ -85,12 +86,34 @@ function payload(plan: UpdatePlan, gated: Gated): unknown {
   };
 }
 
+/**
+ * Why a gated change cannot run at all, whatever the token: the event was deleted (events.get
+ * still answers for it, #269), or the draft-only-email policy forbids mail leaving on the
+ * user's behalf and Google would mail each decline to an organizer, as a forwarding filter
+ * would forward (ADR-309). Undefined when the change may run with a token.
+ */
+function cannotRun(gated: Gated): string | undefined {
+  if (gated.event.status === 'cancelled') {
+    return '**This event was deleted.** It is no longer on the calendar, so there is nothing to move.';
+  }
+  if (getActivePolicies().some((p) => p.name === 'draft-only-email')) {
+    return 'The draft-only-email safety policy is active: no email may leave on your behalf, and moving this event ' +
+      'would make Google send a decline to the organizer of each meeting in its new window. ' +
+      'Make this change in Google Calendar.';
+  }
+  return undefined;
+}
+
 /** The refusal `update` returns for a gated change without a valid token; undefined to go ahead. */
 export async function retimeRefusal(
   plan: UpdatePlan, previewToken: unknown, account: string,
 ): Promise<HandlerResponse | undefined> {
   const gated = await gateFor(plan, account);
   if (!gated) return undefined;
+  const why = cannotRun(gated);
+  if (why) {
+    return { text: `**Not changed.** ${why}`, refs: { eventId: plan.eventId, calendarId: plan.calendarId, blocked: true } };
+  }
   const check = checkPreviewToken(previewToken, RETIME_KIND, account, payload(plan, gated));
   if (check.ok) return undefined;
   return {
@@ -166,6 +189,13 @@ export async function previewRetime(plan: UpdatePlan, account: string): Promise<
       text: 'This change needs no preview: it does not move an event that declines conflicting invitations. ' +
         'Call `update` with the same parameters.',
       refs: { eventId: plan.eventId, calendarId: plan.calendarId, previewNeeded: false },
+    };
+  }
+  const why = cannotRun(gated);
+  if (why) {
+    return {
+      text: `${why} No previewToken issued.`,
+      refs: { eventId: plan.eventId, calendarId: plan.calendarId, previewNeeded: true, blocked: true },
     };
   }
   const { event, mode } = gated;
