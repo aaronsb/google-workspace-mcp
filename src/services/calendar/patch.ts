@@ -17,7 +17,8 @@ import { formatEventList, formatEventDetail, eventTypeLabel, describeReminders }
 import { requireString, optionalString } from '../../server/handlers/validate.js';
 import { allDayDate, exclusiveEndDate, allDayRange } from './dates.js';
 import { eventColorId, parseRecurrence, parseReminders, isGiven, validTimeZone } from './event-fields.js';
-import { eventTypeParam, refuseTypedQuickAdd, typedEventFields, typedEventUpdate } from './event-types.js';
+import { birthdayRule, eventTypeParam, refuseTypedQuickAdd, typedEventFields, typedEventUpdate } from './event-types.js';
+import { previewRetime, retimeRefusal, type UpdatePlan } from './decline-preview.js';
 import type { ServicePatch, PatchContext } from '../../factory/types.js';
 import type { HandlerResponse } from '../../server/formatting/markdown.js';
 
@@ -275,6 +276,208 @@ function refuseEventTypeFilter(params: Record<string, unknown>): void {
   }
 }
 
+/** What `update` sends to Google, beyond what the preview gate needs: the query and the Meet removal. */
+interface EventUpdate extends UpdatePlan {
+  queryParams: Record<string, unknown>;
+  removingMeet: boolean;
+  sendUpdates: SendUpdates;
+}
+
+/**
+ * The change an `update` makes, built once so that `previewUpdate` previews exactly the change
+ * `update` applies (ADR-309).
+ */
+async function planUpdate(params: Record<string, unknown>, account: string): Promise<EventUpdate> {
+  // events.patch takes `calendarId` + `eventId` via --params (path/query)
+  // and the changed fields as a JSON body via --json. The manifest-driven
+  // generator only emits --params, so without this handler the body is
+  // empty and Google returns 200 without applying anything — silently.
+  const eventId = requireString(params, 'eventId');
+  const calendarId = (params.calendarId as string) || 'primary';
+
+  const body: Record<string, unknown> = {};
+  if (params.summary !== undefined) body.summary = String(params.summary);
+  if (params.description !== undefined) body.description = String(params.description);
+  if (params.location !== undefined) body.location = String(params.location);
+  if (isGiven(params.colorId)) body.colorId = eventColorId(params.colorId);
+  if (isGiven(params.reminders)) body.reminders = parseReminders(params.reminders);
+  // `recurrence` REPLACES the event's whole rule list (patch semantics for arrays).
+  const recurrence = isGiven(params.recurrence) ? parseRecurrence(params.recurrence) : undefined;
+  if (recurrence) body.recurrence = recurrence;
+  const timeZone = isGiven(params.timeZone) ? validTimeZone(params.timeZone) : undefined;
+  Object.assign(body, typedEventUpdate(params));
+
+  // All-day updates map start/end to `date` (YYYY-MM-DD); timed ones to
+  // `dateTime` (RFC 3339).
+  //
+  // events.patch MERGES these nested objects rather than replacing them, so
+  // sending `{ date }` onto an event that holds `{ dateTime }` leaves BOTH
+  // fields set and Google rejects it with "Invalid start time". Send the
+  // counterpart as an explicit null so the merge clears the old shape —
+  // that null is what makes a timed <-> all-day conversion possible.
+  const allDay = params.allDay === true;
+
+  // Google requires start and end to share a shape. Patching one alone is
+  // fine while the shape is unchanged, but a CONVERSION has to move both or
+  // the event is left half-converted and comes back as a 400. Only one
+  // supplied is the sole case that can go wrong, so the shape of the event
+  // as it stands is fetched only then — every other update still costs one
+  // API call, not two.
+  //
+  // The same read serves a time zone or a recurrence rule that arrives without a start and
+  // end to say what shape the event is: a zone only applies to a timed event, and a rule on
+  // a timed event needs a zone, which the event may already carry.
+  let derivedStart: string | undefined;
+  let derivedEnd: string | undefined;
+  const oneSided = (params.start === undefined) !== (params.end === undefined);
+  const noStartEnd = params.start === undefined && params.end === undefined;
+  let existing: Record<string, unknown> | undefined;
+  if (oneSided || (timeZone && noStartEnd) || (recurrence && !allDay && !timeZone)) {
+    existing = await call('calendar', 'events.get',
+      { calendarId, eventId }, { account }) as Record<string, unknown>;
+  }
+  const exStart = existing?.start as Record<string, unknown> | undefined;
+  const exEnd = existing?.end as Record<string, unknown> | undefined;
+  const existingIsAllDay = !exStart?.dateTime;
+
+  if (oneSided && allDay !== existingIsAllDay) {
+    // Converting TO all-day: the side the caller left out is derivable,
+    // because a datetime projects onto a date by taking its date part.
+    // Deriving from the EXISTING value rather than from the supplied one
+    // preserves the event's span — a two-day meeting stays two days.
+    if (allDay) {
+      const counterpart = params.start === undefined ? exStart : exEnd;
+      const raw = counterpart?.dateTime ?? counterpart?.date;
+      if (typeof raw !== 'string') {
+        throw new Error(
+          'Converting to all-day needs both start and end, and the event on record ' +
+          'has no usable counterpart to derive the missing one from.',
+        );
+      }
+      if (params.start === undefined) derivedStart = allDayDate(raw);
+      else derivedEnd = allDayDate(raw);
+    } else {
+      // Converting FROM all-day, the missing side is a datetime, and there
+      // is no honest way to invent a time of day the caller never gave —
+      // any choice silently rewrites when the event happens.
+      throw new Error(
+        'Converting an event from all-day to timed needs both start and end, ' +
+        'because the missing one would need a time of day that only you can choose.',
+      );
+    }
+  }
+
+  const startValue = params.start ?? derivedStart;
+  const endValue = params.end ?? derivedEnd;
+
+  if (startValue !== undefined) {
+    body.start = allDay
+      ? { date: allDayDate(String(startValue)), dateTime: null }
+      : { dateTime: String(startValue), date: null };
+  }
+  if (endValue !== undefined) {
+    // The API's all-day end is EXCLUSIVE; the caller's is INCLUSIVE. Patching
+    // an end without a start has no anchor to measure from, so the end date
+    // itself is treated as the inclusive last day; `body.start` is left unset
+    // either way, so the event keeps the start it already had.
+    body.end = allDay
+      ? { date: exclusiveEndDate(String(startValue ?? endValue), String(endValue)), dateTime: null }
+      : { dateTime: String(endValue), date: null };
+  }
+
+  // A birthday's yearly rule follows its date, and Google keeps a stale one without a word when
+  // the birthday moves off 29 February, so a move sets the rule for the new date. The event is
+  // read for it once; the decline gate reuses the read.
+  const newDate = (body.start as { date?: unknown } | undefined)?.date;
+  if (typeof newDate === 'string' && !recurrence) {
+    existing ??= await call('calendar', 'events.get', { calendarId, eventId }, { account }) as Record<string, unknown>;
+    if (existing.eventType === 'birthday') body.recurrence = [birthdayRule(newDate)];
+  }
+
+  // The event's shape once this update lands. With no start or end given it is the shape on record.
+  const targetTimed = noStartEnd ? existing !== undefined && !existingIsAllDay : !allDay;
+
+  // Google expands a recurring timed event's rule in the zone of its start; refuse here
+  // when neither the caller nor the event supplies one, rather than let Google 400.
+  if (recurrence && targetTimed && !timeZone && !exStart?.timeZone) {
+    throw new Error(
+      'timeZone is required for a recurring timed event (an IANA name such as Europe/Amsterdam): ' +
+      'Google expands the rule in that zone',
+    );
+  }
+
+  // A time zone rides on both ends of a timed event. events.patch merges nested objects,
+  // so `{ timeZone }` alone leaves the dateTime the event already has. An all-day event
+  // has no zone to set, so it is skipped.
+  let timeZoneSkipped = false;
+  if (timeZone) {
+    if (targetTimed) {
+      body.start = { ...(body.start as Record<string, unknown> | undefined), timeZone };
+      body.end = { ...(body.end as Record<string, unknown> | undefined), timeZone };
+    } else {
+      timeZoneSkipped = true;
+    }
+  }
+
+  // attendees: comma-separated string → array of {email} objects.
+  // Google events.patch replaces the attendees array wholesale (no diff semantics),
+  // so the caller must re-supply every guest they want kept.
+  if (params.attendees !== undefined) {
+    const attendeeList = String(params.attendees)
+      .split(',')
+      .map(e => e.trim())
+      .filter(Boolean);
+    body.attendees = attendeeList.map(email => ({ email }));
+  }
+
+  // Build --params: note the conferenceDataVersion=1 requirement when creating a Meet link.
+  const sendUpdates = sendUpdatesParam(params);
+  const queryParams: Record<string, unknown> = { calendarId, eventId, sendUpdates };
+
+  // Optional Meet link.
+  //
+  // ADDING is a patch: conferenceData.createRequest plus conferenceDataVersion=1.
+  //
+  // REMOVING is not, and the comment that used to sit here said Google forbids it.
+  // Measured against live Google, that is not what happens: events.patch with
+  // `conferenceData: null` returns 200 and leaves the link in place, and so does
+  // `conferenceData: {}`. Removal works only through a FULL events.update that omits
+  // conferenceData. Both silent-success shapes, indistinguishable from a refusal —
+  // which is presumably how the claim survived unchallenged.
+  //
+  // events.update REPLACES the resource, so the existing event has to be read and
+  // echoed back. Skipping that is not a style question: a naive update during this
+  // investigation wiped the probe event's `location` without a word.
+  //
+  // None of which the agent should have to know. `meet: false` removes the link;
+  // the read-modify-write lives here. See removeMeetLink below.
+  const removingMeet = params.meet === false;
+  if (params.meet === true) {
+    const requestId = `meet-${eventId}-${Date.now()}`;
+    body.conferenceData = {
+      createRequest: {
+        requestId,
+        conferenceSolutionKey: { type: 'hangoutsMeet' },
+      },
+    };
+    queryParams.conferenceDataVersion = 1;
+  }
+
+  // Removing the Meet link IS a change, even with no other field set. It used to
+  // fall through to this guard and report "no field to change" for a request that
+  // named one.
+  if (Object.keys(body).length === 0 && !removingMeet) {
+    if (timeZoneSkipped) {
+      throw new Error('timeZone has nothing to change on an all-day event; all-day events carry no time zone');
+    }
+    throw new Error(
+      'update requires at least one field to change: summary, start, end, description, location, attendees, meet, colorId, recurrence, timeZone, reminders, chatStatus, or the working location fields',
+    );
+  }
+
+  return { calendarId, eventId, body, existing, queryParams, removingMeet, sendUpdates };
+}
+
 export const calendarPatch: ServicePatch = {
   beforeExecute: {
     // Default the range to "from the start of today" when the caller gave none.
@@ -518,184 +721,15 @@ export const calendarPatch: ServicePatch = {
       };
     },
 
+    previewUpdate: async (params, account): Promise<HandlerResponse> =>
+      previewRetime(await planUpdate(params, account), account),
+
     update: async (params, account): Promise<HandlerResponse> => {
-      // events.patch takes `calendarId` + `eventId` via --params (path/query)
-      // and the changed fields as a JSON body via --json. The manifest-driven
-      // generator only emits --params, so without this handler the body is
-      // empty and Google returns 200 without applying anything — silently.
-      const eventId = requireString(params, 'eventId');
-      const calendarId = (params.calendarId as string) || 'primary';
-
-      const body: Record<string, unknown> = {};
-      if (params.summary !== undefined) body.summary = String(params.summary);
-      if (params.description !== undefined) body.description = String(params.description);
-      if (params.location !== undefined) body.location = String(params.location);
-      if (isGiven(params.colorId)) body.colorId = eventColorId(params.colorId);
-      if (isGiven(params.reminders)) body.reminders = parseReminders(params.reminders);
-      // `recurrence` REPLACES the event's whole rule list (patch semantics for arrays).
-      const recurrence = isGiven(params.recurrence) ? parseRecurrence(params.recurrence) : undefined;
-      if (recurrence) body.recurrence = recurrence;
-      const timeZone = isGiven(params.timeZone) ? validTimeZone(params.timeZone) : undefined;
-      Object.assign(body, typedEventUpdate(params));
-
-      // All-day updates map start/end to `date` (YYYY-MM-DD); timed ones to
-      // `dateTime` (RFC 3339).
-      //
-      // events.patch MERGES these nested objects rather than replacing them, so
-      // sending `{ date }` onto an event that holds `{ dateTime }` leaves BOTH
-      // fields set and Google rejects it with "Invalid start time". Send the
-      // counterpart as an explicit null so the merge clears the old shape —
-      // that null is what makes a timed <-> all-day conversion possible.
-      const allDay = params.allDay === true;
-
-      // Google requires start and end to share a shape. Patching one alone is
-      // fine while the shape is unchanged, but a CONVERSION has to move both or
-      // the event is left half-converted and comes back as a 400. Only one
-      // supplied is the sole case that can go wrong, so the shape of the event
-      // as it stands is fetched only then — every other update still costs one
-      // API call, not two.
-      //
-      // The same read serves a time zone or a recurrence rule that arrives without a start and
-      // end to say what shape the event is: a zone only applies to a timed event, and a rule on
-      // a timed event needs a zone, which the event may already carry.
-      let derivedStart: string | undefined;
-      let derivedEnd: string | undefined;
-      const oneSided = (params.start === undefined) !== (params.end === undefined);
-      const noStartEnd = params.start === undefined && params.end === undefined;
-      let existing: Record<string, unknown> | undefined;
-      if (oneSided || (timeZone && noStartEnd) || (recurrence && !allDay && !timeZone)) {
-        existing = await call('calendar', 'events.get',
-          { calendarId, eventId }, { account }) as Record<string, unknown>;
-      }
-      const exStart = existing?.start as Record<string, unknown> | undefined;
-      const exEnd = existing?.end as Record<string, unknown> | undefined;
-      const existingIsAllDay = !exStart?.dateTime;
-
-      if (oneSided && allDay !== existingIsAllDay) {
-        // Converting TO all-day: the side the caller left out is derivable,
-        // because a datetime projects onto a date by taking its date part.
-        // Deriving from the EXISTING value rather than from the supplied one
-        // preserves the event's span — a two-day meeting stays two days.
-        if (allDay) {
-          const counterpart = params.start === undefined ? exStart : exEnd;
-          const raw = counterpart?.dateTime ?? counterpart?.date;
-          if (typeof raw !== 'string') {
-            throw new Error(
-              'Converting to all-day needs both start and end, and the event on record ' +
-              'has no usable counterpart to derive the missing one from.',
-            );
-          }
-          if (params.start === undefined) derivedStart = allDayDate(raw);
-          else derivedEnd = allDayDate(raw);
-        } else {
-          // Converting FROM all-day, the missing side is a datetime, and there
-          // is no honest way to invent a time of day the caller never gave —
-          // any choice silently rewrites when the event happens.
-          throw new Error(
-            'Converting an event from all-day to timed needs both start and end, ' +
-            'because the missing one would need a time of day that only you can choose.',
-          );
-        }
-      }
-
-      const startValue = params.start ?? derivedStart;
-      const endValue = params.end ?? derivedEnd;
-
-      if (startValue !== undefined) {
-        body.start = allDay
-          ? { date: allDayDate(String(startValue)), dateTime: null }
-          : { dateTime: String(startValue), date: null };
-      }
-      if (endValue !== undefined) {
-        // The API's all-day end is EXCLUSIVE; the caller's is INCLUSIVE. Patching
-        // an end without a start has no anchor to measure from, so the end date
-        // itself is treated as the inclusive last day; `body.start` is left unset
-        // either way, so the event keeps the start it already had.
-        body.end = allDay
-          ? { date: exclusiveEndDate(String(startValue ?? endValue), String(endValue)), dateTime: null }
-          : { dateTime: String(endValue), date: null };
-      }
-
-      // The event's shape once this update lands. With no start or end given it is the shape on record.
-      const targetTimed = noStartEnd ? existing !== undefined && !existingIsAllDay : !allDay;
-
-      // Google expands a recurring timed event's rule in the zone of its start; refuse here
-      // when neither the caller nor the event supplies one, rather than let Google 400.
-      if (recurrence && targetTimed && !timeZone && !exStart?.timeZone) {
-        throw new Error(
-          'timeZone is required for a recurring timed event (an IANA name such as Europe/Amsterdam): ' +
-          'Google expands the rule in that zone',
-        );
-      }
-
-      // A time zone rides on both ends of a timed event. events.patch merges nested objects,
-      // so `{ timeZone }` alone leaves the dateTime the event already has. An all-day event
-      // has no zone to set, so it is skipped.
-      let timeZoneSkipped = false;
-      if (timeZone) {
-        if (targetTimed) {
-          body.start = { ...(body.start as Record<string, unknown> | undefined), timeZone };
-          body.end = { ...(body.end as Record<string, unknown> | undefined), timeZone };
-        } else {
-          timeZoneSkipped = true;
-        }
-      }
-
-      // attendees: comma-separated string → array of {email} objects.
-      // Google events.patch replaces the attendees array wholesale (no diff semantics),
-      // so the caller must re-supply every guest they want kept.
-      if (params.attendees !== undefined) {
-        const attendeeList = String(params.attendees)
-          .split(',')
-          .map(e => e.trim())
-          .filter(Boolean);
-        body.attendees = attendeeList.map(email => ({ email }));
-      }
-
-      // Build --params: note the conferenceDataVersion=1 requirement when creating a Meet link.
-      const sendUpdates = sendUpdatesParam(params);
-      const queryParams: Record<string, unknown> = { calendarId, eventId, sendUpdates };
-
-      // Optional Meet link.
-      //
-      // ADDING is a patch: conferenceData.createRequest plus conferenceDataVersion=1.
-      //
-      // REMOVING is not, and the comment that used to sit here said Google forbids it.
-      // Measured against live Google, that is not what happens: events.patch with
-      // `conferenceData: null` returns 200 and leaves the link in place, and so does
-      // `conferenceData: {}`. Removal works only through a FULL events.update that omits
-      // conferenceData. Both silent-success shapes, indistinguishable from a refusal —
-      // which is presumably how the claim survived unchallenged.
-      //
-      // events.update REPLACES the resource, so the existing event has to be read and
-      // echoed back. Skipping that is not a style question: a naive update during this
-      // investigation wiped the probe event's `location` without a word.
-      //
-      // None of which the agent should have to know. `meet: false` removes the link;
-      // the read-modify-write lives here. See removeMeetLink below.
-      const removingMeet = params.meet === false;
-      if (params.meet === true) {
-        const requestId = `meet-${eventId}-${Date.now()}`;
-        body.conferenceData = {
-          createRequest: {
-            requestId,
-            conferenceSolutionKey: { type: 'hangoutsMeet' },
-          },
-        };
-        queryParams.conferenceDataVersion = 1;
-      }
-
-      // Removing the Meet link IS a change, even with no other field set. It used to
-      // fall through to this guard and report "no field to change" for a request that
-      // named one.
-      if (Object.keys(body).length === 0 && !removingMeet) {
-        if (timeZoneSkipped) {
-          throw new Error('timeZone has nothing to change on an all-day event; all-day events carry no time zone');
-        }
-        throw new Error(
-          'update requires at least one field to change: summary, start, end, description, location, attendees, meet, colorId, recurrence, timeZone, reminders, chatStatus, or the working location fields',
-        );
-      }
+      const plan = await planUpdate(params, account);
+      // Moving an event that declines conflicting invitations needs its preview first.
+      const refusal = await retimeRefusal(plan, params.previewToken, account);
+      if (refusal) return refusal;
+      const { calendarId, eventId, body, queryParams, removingMeet, sendUpdates } = plan;
 
       const data = removingMeet
         ? await removeMeetLink(calendarId, eventId, body, account, sendUpdates)

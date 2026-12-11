@@ -105,11 +105,20 @@ function refuseForeign(params: Record<string, unknown>, names: string[], owner: 
 }
 
 /**
+ * The yearly rule Google requires for a birthday on `date` (YYYY-MM-DD): a special one for
+ * 29 February, which repeats on the last day of February, and a plain one otherwise.
+ */
+export function birthdayRule(date: string): string {
+  return date.endsWith('-02-29') ? 'RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1' : 'RRULE:FREQ=YEARLY';
+}
+
+/**
  * The fields `events.insert` needs for the type, beyond the ones every event has.
  *
  * Out of office and focus time are sent with `autoDeclineMode: declineNone`. The other modes
  * decline invitations on the caller's calendar after the call returns, which is a standing
- * effect (ADR-309); until that has a preview, they are not offered.
+ * effect (ADR-309). Creating with them would need a preview of its own, so they are not
+ * offered; moving an event made in Calendar with one goes through decline-preview.ts.
  */
 export function typedEventFields(
   eventType: CreatableEventType,
@@ -157,10 +166,7 @@ export function typedEventFields(
         visibility: 'private',
         transparency: 'transparent',
         birthdayProperties: { type: 'birthday' },
-        // Google requires a yearly rule, and a special one for 29 February.
-        recurrence: [startDate.endsWith('-02-29')
-          ? 'RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1'
-          : 'RRULE:FREQ=YEARLY'],
+        recurrence: [birthdayRule(startDate)],
       };
   }
 }
