@@ -75,6 +75,7 @@ describe('update on an event that declines conflicting invitations', () => {
     expect(res.refs.blocked).toBe(true);
     expect(res.text).toContain('previewUpdate');
     expect(res.text).toContain('declines');
+    expect(res.text.match(/\bso\b/g)).toHaveLength(1);
     expect(patched()).toEqual([]);
   });
 
@@ -190,6 +191,7 @@ describe('previewUpdate', () => {
 
     // Only invitations from others that are not already declined; not the event itself.
     expect(res.refs.wouldDecline).toBe(1);
+    expect(res.text).toContain('decline 1 invitation that overlaps the new window');
     expect(res.text).toContain('Planning');
     expect(res.text).toContain('bob@example.com');
     expect(res.text).not.toContain('My own meeting');

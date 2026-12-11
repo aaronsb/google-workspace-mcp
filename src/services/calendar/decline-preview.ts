@@ -19,7 +19,7 @@ import type { HandlerResponse } from '../../server/formatting/markdown.js';
 export const RETIME_KIND = 'calendar.event.retime';
 
 const GATED_BECAUSE =
-  'It moves an event that declines conflicting invitations, so Google would decline the meetings in its new ' +
+  'It moves an event that declines conflicting invitations: Google would decline the meetings in its new ' +
   'window and send each decline to the meeting\'s organizer';
 
 /** What an `update` sends, built once so `previewUpdate` previews exactly what `update` applies. */
@@ -211,8 +211,9 @@ export async function previewRetime(plan: UpdatePlan, account: string): Promise<
         : 'No invitation overlaps the new window, so nothing is declined now. Invitations that arrive later for that window will be.');
     } else {
       lines.push(
-        `Google will decline ${more ? 'at least ' : ''}${declined.length} invitation${declined.length === 1 ? '' : 's'} ` +
-        'that overlap the new window, and send your decline to each organizer:',
+        `Google will decline ${more ? 'at least ' : ''}${declined.length} ` +
+        `${declined.length === 1 ? 'invitation that overlaps' : 'invitations that overlap'} the new window, ` +
+        'and send your decline to each organizer:',
       );
       for (const item of declined.slice(0, SHOWN)) {
         const organizer = (item.organizer as { email?: string } | undefined)?.email ?? 'unknown organizer';
