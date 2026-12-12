@@ -74,6 +74,7 @@ The surface where "gws's opinion" actually lives is **two helpers**. ADR-103's f
 - **Subject**: `Re: ` prefix unless already starts with `re:` (lowercased — so `RE:` matches, `Aw:` does not).
 - **Threading**: `In-Reply-To` = original `Message-ID`; `References` = original `References` chain **plus** the original `Message-ID`. Also sends `threadId`.
 - **`+reply` recipients**: `To` = original `Reply-To` if present, **else** original `From`. Cc = only what you pass.
+  - This server differs on a message Gmail labels `SENT` that has no `Reply-To`: `To` = original **To**, so a follow-up reaches the people you wrote to rather than you. Without an address on that To line (Cc or Bcc only), it falls back to `From` as above.
 - **`+reply-all` recipients** — the subtle part:
   - Excludes `--remove`, **the authenticated user's primary email** (`users.getProfile`), **and** the `--from` alias (they can differ). **Yes, it dedupes you.**
   - **Self-reply special case**: if the original `From` is you (primary *or* alias), then `To` = original **To** and `Cc` = original **Cc**, and `Reply-To` is ignored — matching Gmail web on self-sent mail.

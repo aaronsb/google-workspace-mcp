@@ -106,7 +106,7 @@ operations:
 
   reply:
     type: action
-    description: "reply to a message (thread-aware, creates draft when attachments present)"
+    description: "reply to a message (thread-aware, creates draft when attachments present). On a message you sent, with no Reply-To, replies to its To line"
     params:
       messageId:
         type: string

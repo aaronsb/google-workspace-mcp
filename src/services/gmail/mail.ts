@@ -142,6 +142,7 @@ interface OriginalMessage {
   replyTo?: string;
   date: string;
   bodyText: string;
+  sent: boolean;           // Gmail labelled it SENT: sent from this mailbox
 }
 
 const headerOf = (headers: Array<{ name: string; value: string }>, name: string): string =>
@@ -179,6 +180,7 @@ async function fetchOriginal(account: string, messageId: string): Promise<Origin
     replyTo: headerOf(headers, 'Reply-To') || undefined,
     date: headerOf(headers, 'Date'),
     bodyText: plainBody(payload),
+    sent: Array.isArray(msg.labelIds) && msg.labelIds.includes('SENT'),
   };
 }
 
@@ -250,6 +252,12 @@ export async function replyMail(account: string, opts: ReplyOptions): Promise<Re
   // Who gets it. `Reply-To` wins over `From` when the sender asked for it.
   const primaryTo = original.replyTo || original.from;
   let to = splitAddresses(primaryTo);
+  if (!opts.all && original.sent && !original.replyTo) {
+    // A reply to a message you sent, to follow it up. Its From is you, so the
+    // reply would reach only you. It goes where the original went: its To line.
+    const sentTo = splitAddresses(original.to);
+    if (sentTo.some((a) => a.includes('@'))) to = sentTo;
+  }
   let cc = opts.cc ? splitAddresses(opts.cc) : [];
 
   const excluded = new Set<string>();

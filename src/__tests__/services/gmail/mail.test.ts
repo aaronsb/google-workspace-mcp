@@ -162,6 +162,97 @@ describe('forwardMail', () => {
   });
 });
 
+describe('replyMail to a message you sent', () => {
+  /** A message this account sent to Bob and Dan, copying Carol, as Gmail stores it. */
+  function sentOriginal(from = ACCOUNT, extra: Array<{ name: string; value: string }> = []) {
+    const original = originalMessage(from);
+    original.payload.headers = original.payload.headers
+      .filter((h) => h.name !== 'To')
+      .concat({ name: 'To', value: 'Bob <bob@test.com>, dan@test.com' }, ...extra);
+    return { ...original, labelIds: ['SENT', 'IMPORTANT'] };
+  }
+
+  it('goes to the people you sent it to, not back to you', async () => {
+    mockCall.mockResolvedValue(sentOriginal());
+
+    await replyMail(ACCOUNT, { messageId: 'msg-1', body: 'following up' });
+
+    const msg = sentMessage();
+    expect(headerLine(msg, 'To')).toBe('Bob <bob@test.com>, dan@test.com');
+    expect(headerLine(msg, 'Cc')).toBe('');
+  });
+
+  it('keeps you on it if you were on the To line', async () => {
+    const original = sentOriginal();
+    original.payload.headers = original.payload.headers
+      .filter((h) => h.name !== 'To')
+      .concat({ name: 'To', value: `${ACCOUNT}, bob@test.com` });
+    // Mail you send to yourself is in your inbox too.
+    mockCall.mockResolvedValue({ ...original, labelIds: ['SENT', 'INBOX', 'UNREAD'] });
+
+    await replyMail(ACCOUNT, { messageId: 'msg-1', body: 'following up' });
+
+    expect(headerLine(sentMessage(), 'To')).toBe(`${ACCOUNT}, bob@test.com`);
+  });
+
+  it('goes to its To line when you sent it from another address of yours', async () => {
+    mockCall.mockResolvedValue(sentOriginal('Info <info@example.org>'));
+
+    await replyMail(ACCOUNT, { messageId: 'msg-1', body: 'following up' });
+
+    expect(headerLine(sentMessage(), 'To')).toBe('Bob <bob@test.com>, dan@test.com');
+  });
+
+  it.each([
+    ['another address', 'replies@test.com'],
+    ['your own address', ACCOUNT],
+  ])('goes to its Reply-To when that is %s, as before', async (_label, replyTo) => {
+    mockCall.mockResolvedValue(sentOriginal(ACCOUNT, [{ name: 'Reply-To', value: replyTo }]));
+
+    await replyMail(ACCOUNT, { messageId: 'msg-1', body: 'following up' });
+
+    expect(headerLine(sentMessage(), 'To')).toBe(replyTo);
+  });
+
+  it.each([
+    ['no To line (Cc or Bcc only)', null],
+    ['undisclosed recipients', 'undisclosed-recipients:;'],
+  ])('goes back to you when it has %s, as before', async (_label, toLine) => {
+    const original = sentOriginal();
+    original.payload.headers = original.payload.headers
+      .filter((h) => h.name !== 'To')
+      .concat(toLine === null ? [] : [{ name: 'To', value: toLine }]);
+    mockCall.mockResolvedValue(original);
+
+    await replyMail(ACCOUNT, { messageId: 'msg-1', body: 'following up' });
+
+    expect(headerLine(sentMessage(), 'To')).toBe(ACCOUNT);
+  });
+
+  it('goes back to From when Gmail did not label it SENT, even if From is your address', async () => {
+    // Received mail, such as a website form's message from your own address.
+    mockCall.mockResolvedValue({ ...sentOriginal(), labelIds: ['INBOX', 'UNREAD'] });
+
+    await replyMail(ACCOUNT, { messageId: 'msg-1', body: 'following up' });
+
+    expect(headerLine(sentMessage(), 'To')).toBe(ACCOUNT);
+  });
+
+  it.each([
+    ['from your address', ACCOUNT, 'Bob <bob@test.com>, dan@test.com', 'carol@test.com'],
+    ['from another address of yours', 'Info <info@example.org>', 'Info <info@example.org>',
+      'Bob <bob@test.com>, dan@test.com, carol@test.com'],
+  ])('leaves reply-all as it was, sent %s', async (_label, from, to, cc) => {
+    mockCall.mockResolvedValue(sentOriginal(from));
+
+    await replyMail(ACCOUNT, { messageId: 'msg-1', body: 'following up', all: true });
+
+    const msg = sentMessage();
+    expect(headerLine(msg, 'To')).toBe(to);
+    expect(headerLine(msg, 'Cc')).toBe(cc);
+  });
+});
+
 describe('replyMail', () => {
   it('threads the reply and prefixes Re: once', async () => {
     mockCall.mockResolvedValue(originalMessage());
