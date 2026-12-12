@@ -183,13 +183,52 @@ async function fetchOriginal(account: string, messageId: string): Promise<Origin
 }
 
 /** `a@b.com`, `"Name" <a@b.com>` -> `a@b.com`, lowercased. The identity we compare on. */
-function emailOf(address: string): string {
+export function emailOf(address: string): string {
   const angled = address.match(/<([^>]+)>/);
   return (angled ? angled[1] : address).trim().toLowerCase();
 }
 
-const splitAddresses = (list: string): string[] =>
-  list.split(',').map((a) => a.trim()).filter(Boolean);
+/**
+ * Split an address header into one string per address, keeping a quoted name
+ * with a comma ("Doe, Jane" <jane@example.com>) whole.
+ *
+ * A quoted name starts with a quote at the start of a word and ends at the next
+ * unescaped quote. A comma inside it joins the pieces on either side; every other
+ * comma splits. A joined piece is kept when none of the pieces it joins holds an
+ * '@', or when exactly one does and the joined piece has the same `emailOf` as
+ * that one. Otherwise that piece splits on its commas, as it did before quotes
+ * were read, so every piece holding an '@' keeps the address it had then.
+ */
+export function splitAddresses(list: string): string[] {
+  const plain = list.split(',');
+  // Each group is the run of plain pieces that makes up one quote-aware piece.
+  const groups: string[][] = [[plain[0]]];
+  let quoted = false;
+  let next = 1;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    if (c === ',') {
+      if (quoted) groups[groups.length - 1].push(plain[next]);
+      else groups.push([plain[next]]);
+      next++;
+    } else if (!quoted) {
+      if (c === '"' && (i === 0 || /[\s,]/.test(list[i - 1]))) quoted = true;
+    } else if (c === '"') {
+      quoted = false;
+    } else if (c === '\\' && list[i + 1] !== ',') {
+      // A backslash escapes the next character. An escaped comma still counts as a comma.
+      i++;
+    }
+  }
+
+  const pieces = groups.flatMap((group) => {
+    const withAt = group.filter((piece) => piece.includes('@'));
+    const keep = withAt.length === 0
+      || (withAt.length === 1 && emailOf(group.join(',')) === emailOf(withAt[0]));
+    return keep ? [group.join(',')] : group;
+  });
+  return pieces.map((a) => a.trim()).filter(Boolean);
+}
 
 /**
  * Enforce To > Cc > Bcc precedence and drop excluded/duplicate addresses.
