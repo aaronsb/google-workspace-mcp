@@ -746,6 +746,110 @@ describe('calendarPatch', () => {
       expect(body.attendees).toEqual([]);
     });
 
+    describe('a guest who stays on the list keeps their response', () => {
+      // Google treats a guest sent as a bare { email } as newly invited: their response and note
+      // are gone. Checked live: adding or removing one guest reset everyone else to needsAction.
+      const onRecord = {
+        id: 'evt-1',
+        attendees: [
+          { email: 'user@test.com', self: true, organizer: true, responseStatus: 'accepted' },
+          { email: 'A@test.com', displayName: 'Ann', responseStatus: 'accepted' },
+          { email: 'b@test.com', responseStatus: 'declined', comment: 'cannot make it' },
+        ],
+      };
+      const sentAttendees = async () =>
+        (await requestFor('calendar', 'events.patch', mockCall.mock.calls.find((c) => c[1] === 'events.patch')![2])).body!.attendees;
+
+      it('when a guest is added, matching addresses whatever their case', async () => {
+        mockCall.mockImplementation(async (_s: string, resource: string) =>
+          resource === 'events.get' ? onRecord : { id: 'evt-1' });
+
+        await calendarPatch.customHandlers!.update(
+          { eventId: 'evt-1', attendees: 'user@test.com, a@test.com, B@Test.com, c@test.com' },
+          'user@test.com',
+        );
+
+        expect(await sentAttendees()).toEqual([...onRecord.attendees, { email: 'c@test.com' }]);
+      });
+
+      it('when a guest is removed', async () => {
+        mockCall.mockImplementation(async (_s: string, resource: string) =>
+          resource === 'events.get' ? onRecord : { id: 'evt-1' });
+
+        await calendarPatch.customHandlers!.update(
+          { eventId: 'evt-1', attendees: 'user@test.com, a@test.com' },
+          'user@test.com',
+        );
+
+        expect(await sentAttendees()).toEqual(onRecord.attendees.slice(0, 2));
+      });
+
+      it('in the order the guests were given', async () => {
+        mockCall.mockImplementation(async (_s: string, resource: string) =>
+          resource === 'events.get' ? onRecord : { id: 'evt-1' });
+
+        await calendarPatch.customHandlers!.update(
+          { eventId: 'evt-1', attendees: 'b@test.com, user@test.com' },
+          'user@test.com',
+        );
+
+        expect(await sentAttendees()).toEqual([onRecord.attendees[2], onRecord.attendees[0]]);
+      });
+
+      it('reading the event from the calendar and account the update is for', async () => {
+        mockCall.mockImplementation(async (_s: string, resource: string) =>
+          resource === 'events.get' ? onRecord : { id: 'evt-1' });
+
+        await calendarPatch.customHandlers!.update(
+          { eventId: 'evt-1', calendarId: 'team@test.com', attendees: 'b@test.com' },
+          'user@test.com',
+        );
+
+        const read = mockCall.mock.calls.find((c) => c[1] === 'events.get')!;
+        expect(read[2]).toEqual({ calendarId: 'team@test.com', eventId: 'evt-1' });
+        expect(read[3]).toEqual({ account: 'user@test.com' });
+      });
+
+      it('or changing nothing when the event cannot be read', async () => {
+        mockCall.mockImplementation(async (_s: string, resource: string) => {
+          if (resource === 'events.get') throw new Error('Google 403: rate limit');
+          return { id: 'evt-1' };
+        });
+
+        await expect(calendarPatch.customHandlers!.update(
+          { eventId: 'evt-1', attendees: 'b@test.com' },
+          'user@test.com',
+        )).rejects.toThrow(/403/);
+        expect(mockCall.mock.calls.map((c) => c[1])).toEqual(['events.get']);
+      });
+
+      it('when the Meet link is removed in the same update', async () => {
+        mockCall.mockImplementation(async (_s: string, resource: string) =>
+          resource === 'events.get' ? { ...onRecord, conferenceData: { conferenceId: 'x' } } : { id: 'evt-1' });
+
+        await calendarPatch.customHandlers!.update(
+          { eventId: 'evt-1', meet: false, attendees: 'b@test.com' },
+          'user@test.com',
+        );
+
+        const write = mockCall.mock.calls.find((c) => c[1] === 'events.update')!;
+        expect((write[2] as { attendees: unknown[] }).attendees).toEqual([onRecord.attendees[2]]);
+      });
+
+      it('reading the event once when the update needs it for its times too', async () => {
+        mockCall.mockImplementation(async (_s: string, resource: string) =>
+          resource === 'events.get' ? { ...onRecord, start: { dateTime: '2027-03-10T15:00:00Z' } } : { id: 'evt-1' });
+
+        await calendarPatch.customHandlers!.update(
+          { eventId: 'evt-1', start: '2027-03-10T16:00:00Z', attendees: 'b@test.com' },
+          'user@test.com',
+        );
+
+        expect(mockCall.mock.calls.map((c) => c[1])).toEqual(['events.get', 'events.patch']);
+        expect(await sentAttendees()).toEqual([onRecord.attendees[2]]);
+      });
+    });
+
     it('adds conferenceData to the body + conferenceDataVersion=1 to the query when meet: true', async () => {
       mockCall.mockResolvedValue({ id: 'evt-1', hangoutLink: 'https://meet.google.com/abc' });
       await calendarPatch.customHandlers!.update(

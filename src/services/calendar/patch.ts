@@ -321,8 +321,8 @@ async function planUpdate(params: Record<string, unknown>, account: string): Pro
   // fine while the shape is unchanged, but a CONVERSION has to move both or
   // the event is left half-converted and comes back as a 400. Only one
   // supplied is the sole case that can go wrong, so the shape of the event
-  // as it stands is fetched only then — every other update still costs one
-  // API call, not two.
+  // as it stands is fetched only then, or when a guest list needs it below.
+  // Every other update still costs one API call, not two.
   //
   // The same read serves a time zone or a recurrence rule that arrives without a start and
   // end to say what shape the event is: a zone only applies to a timed event, and a rule on
@@ -419,15 +419,21 @@ async function planUpdate(params: Record<string, unknown>, account: string): Pro
     }
   }
 
-  // attendees: comma-separated string → array of {email} objects.
-  // Google events.patch replaces the attendees array wholesale (no diff semantics),
-  // so the caller must re-supply every guest they want kept.
+  // attendees: comma-separated string → the event's new guest list. events.patch replaces the
+  // attendees array whole, so the caller re-supplies every guest they want kept. A guest sent as a
+  // bare { email } comes back as newly invited, their response and note gone, so a guest who
+  // stays keeps their entry from the event on record.
   if (params.attendees !== undefined) {
     const attendeeList = String(params.attendees)
       .split(',')
       .map(e => e.trim())
       .filter(Boolean);
-    body.attendees = attendeeList.map(email => ({ email }));
+    if (attendeeList.length > 0) {
+      existing ??= await call('calendar', 'events.get', { calendarId, eventId }, { account }) as Record<string, unknown>;
+    }
+    const onRecord = new Map(((existing?.attendees ?? []) as Array<Record<string, unknown>>)
+      .map((a) => [String(a.email).toLowerCase(), a]));
+    body.attendees = attendeeList.map((email) => onRecord.get(email.toLowerCase()) ?? { email });
   }
 
   // Build --params: note the conferenceDataVersion=1 requirement when creating a Meet link.
