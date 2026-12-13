@@ -110,6 +110,35 @@ describe('update on an event that declines conflicting invitations', () => {
     expect(patched()).toEqual([]);
   });
 
+  describe('with a guest list', () => {
+    const guests = (bob: string) => ({ attendees: [
+      { email: ACCOUNT, self: true, organizer: true, responseStatus: 'accepted' },
+      { email: 'bob@example.com', responseStatus: bob },
+    ] });
+    const withGuests = { ...move, attendees: `${ACCOUNT}, bob@example.com` };
+
+    it('accepts its token after a guest replies between the preview and the update', async () => {
+      calendarHolds(away('declineAllConflictingInvitations', guests('needsAction')));
+      const previewed = await preview(withGuests);
+      calendarHolds(away('declineAllConflictingInvitations', guests('accepted')));
+
+      const res = await update({ ...withGuests, previewToken: previewed.refs.previewToken });
+
+      expect(res.refs.blocked).toBeUndefined();
+      expect((patched()[0][2] as { attendees: unknown[] }).attendees[1]).toEqual({ email: 'bob@example.com', responseStatus: 'accepted' });
+    });
+
+    it('refuses its token when the guest list changed', async () => {
+      calendarHolds(away('declineAllConflictingInvitations', guests('needsAction')));
+      const previewed = await preview(withGuests);
+
+      const res = await update({ ...withGuests, attendees: ACCOUNT, previewToken: previewed.refs.previewToken });
+
+      expect(res.refs.blocked).toBe(true);
+      expect(patched()).toEqual([]);
+    });
+  });
+
   it('refuses a token minted in the same call', async () => {
     calendarHolds(away('declineAllConflictingInvitations'));
 

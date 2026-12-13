@@ -76,7 +76,11 @@ function declineMessageOf(event: Record<string, unknown>): string | undefined {
  * is left out.
  */
 function payload(plan: UpdatePlan, gated: Gated): unknown {
-  const { conferenceData: _meet, ...change } = plan.body;
+  const { conferenceData: _meet, attendees, ...rest } = plan.body;
+  // A guest who stays is sent as the entry Google holds, which changes when they reply. The token
+  // covers the addresses the caller gave, so a reply between preview and update does not void it.
+  const change = attendees === undefined ? rest
+    : { ...rest, attendees: (attendees as Array<{ email?: unknown }>).map((a) => a.email) };
   const { event, mode } = gated;
   return {
     calendarId: plan.calendarId,
