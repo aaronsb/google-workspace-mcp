@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { buildAuthUrl, scopesForServices, SERVICE_SCOPE_MAP, SERVICE_SCOPE_MAP_READONLY, ALL_SERVICES } from '../../accounts/oauth.js';
+import { describe, expect, it, vi } from 'vitest';
+import { buildAuthUrl, revokeToken, scopesForServices, SERVICE_SCOPE_MAP, SERVICE_SCOPE_MAP_READONLY, ALL_SERVICES } from '../../accounts/oauth.js';
 
 describe('oauth', () => {
   describe('SERVICE_SCOPE_MAP', () => {
@@ -170,5 +170,29 @@ describe('oauth', () => {
       expect(params(url).get('login_hint')).toBe('bob@example.com');
       expect(params(url).get('prompt')).toBe('select_account consent');
     });
+  });
+});
+
+describe('revokeToken timeout', () => {
+  it('reports the revocation as failed instead of hanging when Google stalls', async () => {
+    // Stands in for a 30s timeout that has already elapsed.
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(
+      AbortSignal.abort(new DOMException('timed out', 'TimeoutError')),
+    );
+    // A stalled server: never answers, only gives up when the caller aborts.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(((_url: unknown, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        if (init?.signal?.aborted) reject(init.signal.reason);
+      })) as typeof fetch);
+
+    try {
+      const guard = new Promise((resolve) => setTimeout(() => resolve('hung'), 2000));
+      const outcome = await Promise.race([revokeToken('refresh-token'), guard]);
+
+      expect(outcome).toMatchObject({ revoked: false });
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
