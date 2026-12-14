@@ -12,6 +12,7 @@ const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 export const GOOGLE_PERMISSIONS_URL = 'https://myaccount.google.com/permissions';
 
 const CALLBACK_TIMEOUT = 5 * 60_000; // 5 minutes
+const REQUEST_TIMEOUT_MS = 30_000; // a stalled Google endpoint must not hang sign-in or removal
 
 /** Service name → OAuth scope URL(s). */
 export const SERVICE_SCOPE_MAP: Record<string, string[]> = {
@@ -211,6 +212,7 @@ export async function runOAuthFlow(
       redirect_uri: redirectUri,
       grant_type: 'authorization_code',
     }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
 
   if (!tokenResponse.ok) {
@@ -235,6 +237,7 @@ export async function runOAuthFlow(
   // Resolve email from userinfo
   const userinfoResponse = await fetch(GOOGLE_USERINFO_URL, {
     headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
 
   if (!userinfoResponse.ok) {
@@ -268,6 +271,7 @@ export async function revokeToken(refreshToken: string): Promise<RevocationResul
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ token: refreshToken }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (err) {
     return { revoked: false, reason: `could not reach Google (${err instanceof Error ? err.message : String(err)})` };
