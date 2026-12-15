@@ -25,9 +25,10 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+/** Usage: node scripts/check-test-gates.mjs [root]. The root defaults to the repo; tests pass a fixture. */
+const ROOT = resolve(process.argv[2] ?? fileURLToPath(new URL('..', import.meta.url)));
 const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json')));
 
 /**
@@ -46,9 +47,9 @@ const TEST_FILE = /\.(test|spec)\.(ts|tsx|mts|cts|js|mjs|cjs|jsx)$/;
  * real source directory) because the set contained 'coverage' for the report-output
  * dir at the repo root. Any test written under it was invisible to this guard and
  * collected by no gate: green `make check`, dead test. Same trap armed for a future
- * `src/build/` or `src/dist/`.
+ * `src/build/` or `src/dist/`. The one basename skip, node_modules, is in walk().
  */
-const SKIP_PATHS = new Set(['node_modules', 'build', 'mcpb', 'dist', '.git', 'coverage']);
+const SKIP_PATHS = new Set(['build', 'mcpb', 'dist', '.git', 'coverage', join('.claude', 'worktrees')]);
 
 /**
  * Walks from the REPO ROOT, not from src/.
@@ -63,7 +64,12 @@ function walk(dir = ROOT, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const rel = relative(ROOT, resolve(dir, entry.name));
     if (entry.isDirectory()) {
-      if (!SKIP_PATHS.has(rel)) walk(resolve(dir, entry.name), out);
+      // node_modules at any depth is the one safe basename skip: it is never a source
+      // directory, and vitest's own exclude drops it everywhere. Agent worktrees under
+      // .claude/worktrees/ are other checkouts, which vitest.config.ts also excludes
+      // (#273); a package's own tests inside one are not ours either.
+      if (entry.name === 'node_modules' || SKIP_PATHS.has(rel)) continue;
+      walk(resolve(dir, entry.name), out);
     } else if (TEST_FILE.test(entry.name)) {
       out.push(rel);
     }

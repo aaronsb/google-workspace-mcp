@@ -6,9 +6,11 @@ export default defineConfig({
     // Repo-wide, matching jest's old testMatch — a test added outside src/
     // must not be silently skipped.
     include: ['**/__tests__/**/*.test.ts'],
-    // Keep vitest's defaults (node_modules, dist, ...) and add our build output,
-    // which holds compiled copies of the tests themselves.
-    exclude: [...configDefaults.exclude, 'build/**', 'mcpb/**'],
+    // Keep vitest's defaults (node_modules and .git anywhere) and add our build output,
+    // which holds compiled copies of the tests themselves, and agent worktrees: each
+    // is another checkout with its own copy of every test, which a path filter such
+    // as `src/__tests__/server` also matches (#273).
+    exclude: [...configDefaults.exclude, 'build/**', 'mcpb/**', '.claude/worktrees/**'],
     // Replaces testSetup.ts's `beforeEach(() => jest.clearAllMocks())`
     clearMocks: true,
     // NOTE: file parallelism stays ON here. The integration suites hit live Google
